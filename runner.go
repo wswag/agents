@@ -52,8 +52,18 @@ type Image struct {
 	Data     []byte
 }
 
+// Keys for Result.RenderedPrompt.
+const (
+	RenderedPromptSystem       = "system_prompt"
+	RenderedPromptOutputFormat = "output_format"
+	RenderedPromptUserInput    = "user_input"
+)
+
 // Result contains the requested text and/or generated images.
 type Result struct {
+	RenderedPrompt map[string]string
+	// AgentMetadata is a JSON object describing the resolved agent and run configuration.
+	AgentMetadata      json.RawMessage
 	Text               string
 	Images             []Image
 	ResponseID         string
@@ -245,7 +255,7 @@ func (r *Runner) Run(ctx context.Context, agent Agent, inputObject any, options 
 	if err != nil {
 		return Result{}, err
 	}
-	if loggingOptions.ContextLog {
+	if logRecord != nil && loggingOptions.ContextLog {
 		contextJSON, marshalErr := json.Marshal(struct {
 			Context       json.RawMessage `json:"context"`
 			RenderedInput string          `json:"rendered_input"`
@@ -255,17 +265,37 @@ func (r *Runner) Run(ctx context.Context, agent Agent, inputObject any, options 
 		}
 		logRecord.ContextJSON = string(contextJSON)
 	}
-	instructions, err := renderAgentTemplate(agent.Key+"-instructions", systemPrompt+"\noutput format:\n"+outputSchema, inputObject)
+	renderedSystem, err := renderAgentTemplate(agent.Key+"-system", systemPrompt, inputObject)
 	if err != nil {
 		return Result{}, err
 	}
 	if agent.Output == OutputImageAfterText {
 		outputSchema += "\n\n" + imagePromptOutputSchema
 	}
-	instructions, err = renderAgentTemplate(agent.Key+"-instructions", systemPrompt+"\noutput format:\n"+outputSchema, inputObject)
+	renderedOutput, err := renderAgentTemplate(agent.Key+"-output", outputSchema, inputObject)
 	if err != nil {
 		return Result{}, err
 	}
+	instructions := renderedSystem + "\noutput format:\n" + renderedOutput
+	provider := runOptions.Provider
+	if provider == "" {
+		provider = agent.Provider
+	}
+	if provider == "" {
+		provider = r.defaultLLMProvider
+	}
+	metadata, err := json.Marshal(map[string]any{
+		"key": agent.Key, "name": agent.Name, "version": agent.Version,
+		"model": agent.Model, "provider": provider, "output": string(agent.Output),
+		"reasoning_effort": agent.ReasoningEffort,
+		"options":          agent.Options, "request_options": runOptions.RequestOptions,
+	})
+	if err != nil {
+		return Result{}, fmt.Errorf("agent metadata serialisieren: %w", err)
+	}
+	result := Result{PreviousResponseID: runOptions.PreviousResponseID, AgentMetadata: metadata, RenderedPrompt: map[string]string{
+		RenderedPromptSystem: renderedSystem, RenderedPromptOutputFormat: renderedOutput, RenderedPromptUserInput: input,
+	}}
 	if guard := effectivePromptGuard(agent.PromptGuard); guard != "" {
 		instructions += "\n\n" + promptGuardInputSpecification + "\n\n" + string(guard) + "\n\n" + promptGuardBlockSpecification
 		if input != "" {
@@ -273,13 +303,12 @@ func (r *Runner) Run(ctx context.Context, agent Agent, inputObject any, options 
 		}
 	}
 	images := collectImages(reflect.ValueOf(inputObject))
-	result := Result{PreviousResponseID: runOptions.PreviousResponseID}
 
 	// always run text
 	if agent.Output == OutputText || agent.Output == OutputImageAfterText {
 		text, metadata, err := r.runText(ctx, llmClient, agent, instructions, input, images, runOptions)
 		if err != nil {
-			return Result{}, err
+			return result, err
 		}
 		result.Text = text
 		result.addMetadata(metadata)
@@ -298,7 +327,7 @@ func (r *Runner) Run(ctx context.Context, agent Agent, inputObject any, options 
 	if agent.Output == OutputImage || agent.Output == OutputImageAfterText {
 		image, response, err := r.runImage(ctx, agent, instructions, input, images, runOptions)
 		if err != nil {
-			return Result{}, err
+			return result, err
 		}
 		result.Images = []Image{image}
 		result.addMetadata(responseMetadataFromResponse(response, runOptions.PreviousResponseID))

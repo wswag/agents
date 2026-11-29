@@ -121,7 +121,13 @@ if err != nil { return err }
 var output MyOutput
 if err := executor.ParseResponse(raw, &output); err != nil { return err }
 fmt.Println(raw.Usage.TotalTokens, raw.ResponseID)
+fmt.Println(raw.RenderedPrompt[agents.RenderedPromptSystem], raw.RenderedPrompt[agents.RenderedPromptOutputFormat], raw.RenderedPrompt[agents.RenderedPromptUserInput])
+fmt.Println(string(raw.AgentMetadata)) // JSON mit Agent- und Laufzeitmetadaten
 ```
+
+`Result.RenderedPrompt` enthält die getrennt gerenderten Vorlagen unter den Schlüsseln `RenderedPromptSystem`, `RenderedPromptOutputFormat` und `RenderedPromptUserInput`. Diese Werte gelten auch für `Runner.Run` und werden vor zusätzlichen Guard-Anweisungen beziehungsweise der Guard-Einfassung des Inputs erfasst. Bei `OutputImageAfterText` enthält das Ausgabeformat zusätzlich die Anweisung für den Bildprompt. Eigene Executor müssen die Map selbst befüllen, sofern sie nicht `Runner.Run` verwenden.
+
+`Result.AgentMetadata` ist ein JSON-Objekt mit `key`, `name`, `version`, `model`, `provider`, `output`, `reasoning_effort` sowie den konfigurierten Provider-Optionen unter `options` und den Laufzeitoptionen unter `request_options`. Die beiden Optionsobjekte enthalten die übergebenen Werte vor dem Zusammenführen und Filtern geschützter Anfragefelder. Modell- und Provider-Overrides aus den Laufzeitoptionen sind berücksichtigt. Eigene Executor, die `Runner.Run` nicht verwenden, können die Metadaten selbst setzen.
 
 Alternativ löst `runner.PromptExecutor(ctx, registry, key)` den Executor auf. Eigene Implementierungen können `Runner.Run` für die Ausführung und die vorhandenen Response- und Token-Metadaten verwenden und das Parsing selbst bestimmen.
 
