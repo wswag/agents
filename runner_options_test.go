@@ -51,3 +51,154 @@ func TestRequestOptionsSentToProviders(t *testing.T) {
 		})
 	}
 }
+
+func TestFrontmatterOptionsAndConversationEndToEnd(t *testing.T) {
+	const bundle = `---
+key: bundle-agent
+model: yaml-model
+options:
+  temperature: 0.25
+  vendor_config:
+    mode: precise
+  model: forbidden
+  previous_response_id: forbidden
+---
+'''system-prompt
+Be helpful.
+'''
+'''input-template
+Hello {{.Name}}
+'''
+'''output-schema
+Text
+'''
+`
+	for _, tc := range []struct {
+		name           string
+		opts           RunOptions
+		path, previous string
+	}{
+		{name: "default chat", path: "/chat/completions"},
+		{name: "responses initial", opts: RunOptions{ConversationMode: ConversationModeResponses}, path: "/responses"},
+		{name: "responses continuation", opts: RunOptions{PreviousResponseID: "resp_before", ModelOverride: "override-model", RequestOptions: map[string]any{"temperature": 0.8, "previous_response_id": "wrong", "store": true}}, path: "/responses", previous: "resp_before"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var request map[string]any
+			var path string
+			client := &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+				path = r.URL.Path
+				if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
+					t.Fatal(err)
+				}
+				body := `{"id":"chat-id","choices":[{"message":{"content":"answer"}}]}`
+				if strings.HasSuffix(path, "/responses") {
+					body = `{"id":"response-id","output":[{"type":"message","content":[{"type":"output_text","text":"answer"}]}]}`
+				}
+				return &http.Response{StatusCode: 200, Header: http.Header{"Content-Type": []string{"application/json"}}, Body: io.NopCloser(strings.NewReader(body)), Request: r}, nil
+			})}
+			runner := NewRunner(RunnerConfig{APIKey: "test", BaseURL: "http://mock/v1", HTTPClient: client})
+			result, err := runner.Run(context.Background(), Agent{PromptFiles: &PromptFiles{BundleContent: bundle}}, map[string]any{"Name": "Ada"}, tc.opts)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !strings.HasSuffix(path, tc.path) || result.Text != "answer" {
+				t.Fatalf("path=%q result=%+v", path, result)
+			}
+			if result.RenderedPrompt[RenderedPromptSystem] != "Be helpful." || result.RenderedPrompt[RenderedPromptOutputFormat] != "Text" || result.RenderedPrompt[RenderedPromptUserInput] != "Hello Ada" {
+				t.Fatalf("unexpected rendered prompts: %+v", result)
+			}
+			expectedModel := "yaml-model"
+			expectedTemp := 0.25
+			if tc.previous != "" {
+				expectedModel = "override-model"
+				expectedTemp = 0.8
+			}
+			if request["model"] != expectedModel || request["temperature"] != expectedTemp {
+				t.Fatalf("wrong options: %#v", request)
+			}
+			var metadata map[string]any
+			if err := json.Unmarshal(result.AgentMetadata, &metadata); err != nil {
+				t.Fatal(err)
+			}
+			if metadata["key"] != "bundle-agent" || metadata["model"] != expectedModel || metadata["provider"] != "openai" || metadata["output"] != "text" {
+				t.Fatalf("unexpected agent metadata: %#v", metadata)
+			}
+			providerOptions, ok := metadata["options"].(map[string]any)
+			if !ok || providerOptions["temperature"] != 0.25 || providerOptions["vendor_config"] == nil {
+				t.Fatalf("missing provider options: %#v", metadata)
+			}
+			if tc.previous != "" {
+				requestOptions, ok := metadata["request_options"].(map[string]any)
+				if !ok || requestOptions["temperature"] != 0.8 {
+					t.Fatalf("missing request options: %#v", metadata)
+				}
+			}
+			vendor, ok := request["vendor_config"].(map[string]any)
+			if !ok || vendor["mode"] != "precise" {
+				t.Fatalf("missing provider option: %#v", request)
+			}
+			previous, present := request["previous_response_id"]
+			if (tc.previous == "" && present) || (tc.previous != "" && previous != tc.previous) {
+				t.Fatalf("wrong previous response: %#v", request)
+			}
+			if tc.path == "/responses" && request["store"] != false {
+				t.Fatalf("store overwritten: %#v", request)
+			}
+			for _, key := range []string{"metadata", "prompt_cache_key", "dashboard_correlation"} {
+				if _, ok := request[key]; ok {
+					t.Fatalf("unexpected %s: %#v", key, request)
+				}
+			}
+		})
+	}
+}
+
+func TestImageRequestOptionsEndToEnd(t *testing.T) {
+	var request map[string]any
+	client := &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
+			t.Fatal(err)
+		}
+		body := `{"id":"image-response","output":[{"type":"image_generation_call","id":"call","result":"aGVsbG8="}]}`
+		return &http.Response{StatusCode: 200, Header: http.Header{"Content-Type": []string{"application/json"}}, Body: io.NopCloser(strings.NewReader(body)), Request: r}, nil
+	})}
+	runner := NewRunner(RunnerConfig{APIKey: "test", BaseURL: "http://mock/v1", HTTPClient: client})
+	if err := runner.RegisterImageProvider("openai", OpenAIImageProvider{runner: runner}); err != nil {
+		t.Fatal(err)
+	}
+	agent := Agent{Key: "image", Model: "text-model", SystemPrompt: "draw", InputTemplate: "cat", Output: OutputImage, Options: map[string]any{"vendor_option": true}, Image: ImageOptions{Model: "image-model"}}
+	result, err := runner.Run(context.Background(), agent, nil, RunOptions{PreviousResponseID: "previous", RequestOptions: map[string]any{"tools": "forbidden", "store": true, "model": "wrong", "vendor_option": "override"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(result.Images) != 1 || string(result.Images[0].Data) != "hello" {
+		t.Fatalf("unexpected result: %+v", result)
+	}
+	if request["model"] != "text-model" || request["store"] != false || request["previous_response_id"] != "previous" || request["vendor_option"] != "override" {
+		t.Fatalf("unexpected request: %#v", request)
+	}
+	if _, ok := request["tools"].([]any); !ok {
+		t.Fatalf("tools overwritten: %#v", request)
+	}
+}
+
+func TestProviderOverrideEndToEnd(t *testing.T) {
+	var host, authorization string
+	client := &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		host = r.URL.Host
+		authorization = r.Header.Get("Authorization")
+		return &http.Response{StatusCode: 200, Header: http.Header{"Content-Type": []string{"application/json"}}, Body: io.NopCloser(strings.NewReader(`{"id":"chat","choices":[{"message":{"content":"ok"}}]}`)), Request: r}, nil
+	})}
+	runner := NewRunner(RunnerConfig{APIKey: "default-key", BaseURL: "http://default.example/v1", HTTPClient: client})
+	if err := runner.RegisterLLMProvider("other", LLMProviderConfig{APIKey: "other-key", BaseURL: "http://other.example/v1"}); err != nil {
+		t.Fatal(err)
+	}
+	agent := Agent{Key: "test", Model: "model", Provider: "openai", SystemPrompt: "system", InputTemplate: "input"}
+	result, err := runner.Run(context.Background(), agent, nil, RunOptions{Provider: "other"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.Text != "ok" || host != "other.example" || authorization != "Bearer other-key" {
+		t.Fatalf("provider override failed: host=%q authorization=%q result=%+v", host, authorization, result)
+	}
+}
