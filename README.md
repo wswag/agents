@@ -266,6 +266,8 @@ The mock tests the application's interaction with the executor; test a custom pa
 
 When a provider returns reasoning text or a reasoning summary, `Result.ReasoningText` and `Result.ReasoningSummary` expose them separately from `Result.Text`; the same fields are available per response in `Result.Responses`. Responses API reasoning items and the Chat Completions provider fields `reasoning_content` and `reasoning` are supported. Availability depends on the provider, model, and request options; reasoning summaries may need to be requested explicitly.
 
+`Result.Usage.ReasoningTokens` reports reasoning tokens when provided, including when no reasoning text is returned. These tokens are included in `OutputTokens`, not added to it. Run logs also record this count; call `GormRunLogger.AutoMigrate` to add the column to existing databases.
+
 ## Embed prompts from files
 
 `SystemPrompt`, `InputTemplate`, and `OutputSchema` can be loaded inline, from separate files, or together from a prompt bundle. YAML frontmatter between `---` lines can also set `key`, `name`, `version`, `model`, `options`, `model_options`, `tools`, `output`, and `image`. The body separates the three text fields with `'''system-prompt`, `'''input-template`, and `'''output-schema`; each section ends with a separate `'''` line.

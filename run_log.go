@@ -28,6 +28,7 @@ type RunLogRecord struct {
 	CachedTokens       int64
 	CacheWriteTokens   int64
 	OutputTokens       int64
+	ReasoningTokens    int64
 	TotalTokens        int64
 }
 

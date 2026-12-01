@@ -107,7 +107,9 @@ type TokenUsage struct {
 	CachedTokens     int64
 	CacheWriteTokens int64
 	OutputTokens     int64
-	TotalTokens      int64
+	// ReasoningTokens is included in OutputTokens when reported by the provider.
+	ReasoningTokens int64
+	TotalTokens     int64
 }
 
 const imagePromptOutputSchema = `Turn the input into a clear, specific, visually actionable prompt for the configured image generator. Return only that image prompt as text. Do not generate the image yourself or add explanations outside the prompt.`
@@ -649,6 +651,7 @@ func (r *Result) addMetadata(metadata ResponseMetadata) {
 	r.Usage.CachedTokens += usage.CachedTokens
 	r.Usage.CacheWriteTokens += usage.CacheWriteTokens
 	r.Usage.OutputTokens += usage.OutputTokens
+	r.Usage.ReasoningTokens += usage.ReasoningTokens
 	r.Usage.TotalTokens += usage.TotalTokens
 }
 
@@ -657,7 +660,7 @@ func responseMetadataFromResponse(response *responses.Response, previousResponse
 	if response == nil {
 		return ResponseMetadata{}
 	}
-	return ResponseMetadata{ID: response.ID, PreviousResponseID: previousResponseID, Usage: TokenUsage{InputTokens: response.Usage.InputTokens, CachedTokens: response.Usage.InputTokensDetails.CachedTokens, CacheWriteTokens: response.Usage.InputTokensDetails.CacheWriteTokens, OutputTokens: response.Usage.OutputTokens, TotalTokens: response.Usage.TotalTokens}}
+	return ResponseMetadata{ID: response.ID, PreviousResponseID: previousResponseID, Usage: TokenUsage{InputTokens: response.Usage.InputTokens, CachedTokens: response.Usage.InputTokensDetails.CachedTokens, CacheWriteTokens: response.Usage.InputTokensDetails.CacheWriteTokens, OutputTokens: response.Usage.OutputTokens, ReasoningTokens: response.Usage.OutputTokensDetails.ReasoningTokens, TotalTokens: response.Usage.TotalTokens}}
 }
 
 // renderAgentTemplate renders a named template with the input object.
@@ -736,7 +739,7 @@ func (r *Runner) runText(ctx context.Context, client *openai.Client, agent Agent
 			}
 		}
 	}
-	usage := TokenUsage{InputTokens: response.Usage.PromptTokens, OutputTokens: response.Usage.CompletionTokens, TotalTokens: response.Usage.TotalTokens}
+	usage := TokenUsage{InputTokens: response.Usage.PromptTokens, OutputTokens: response.Usage.CompletionTokens, ReasoningTokens: response.Usage.CompletionTokensDetails.ReasoningTokens, TotalTokens: response.Usage.TotalTokens}
 	return text, ResponseMetadata{ID: response.ID, Usage: usage, ReasoningText: reasoning}, nil
 }
 
@@ -789,7 +792,7 @@ func (r *Runner) runTextResponses(ctx context.Context, client *openai.Client, ag
 			reasoningSummary = append(reasoningSummary, part.Text)
 		}
 	}
-	usage := TokenUsage{InputTokens: response.Usage.InputTokens, CachedTokens: response.Usage.InputTokensDetails.CachedTokens, CacheWriteTokens: response.Usage.InputTokensDetails.CacheWriteTokens, OutputTokens: response.Usage.OutputTokens, TotalTokens: response.Usage.TotalTokens}
+	usage := TokenUsage{InputTokens: response.Usage.InputTokens, CachedTokens: response.Usage.InputTokensDetails.CachedTokens, CacheWriteTokens: response.Usage.InputTokensDetails.CacheWriteTokens, OutputTokens: response.Usage.OutputTokens, ReasoningTokens: response.Usage.OutputTokensDetails.ReasoningTokens, TotalTokens: response.Usage.TotalTokens}
 	return text, ResponseMetadata{ID: response.ID, PreviousResponseID: options.PreviousResponseID, Usage: usage, ReasoningText: strings.Join(reasoningText, "\n"), ReasoningSummary: strings.Join(reasoningSummary, "\n")}, nil
 }
 
@@ -889,6 +892,7 @@ func saveRunLog(ctx context.Context, logger RunLogger, record *RunLogRecord, res
 	record.CachedTokens = result.Usage.CachedTokens
 	record.CacheWriteTokens = result.Usage.CacheWriteTokens
 	record.OutputTokens = result.Usage.OutputTokens
+	record.ReasoningTokens = result.Usage.ReasoningTokens
 	record.TotalTokens = result.Usage.TotalTokens
 	if options.ResponseLog {
 		responseJSON, err := json.Marshal(struct {
