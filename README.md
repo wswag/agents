@@ -268,6 +268,8 @@ When a provider returns reasoning text or a reasoning summary, `Result.Reasoning
 
 `Result.Usage.ReasoningTokens` reports reasoning tokens when provided, including when no reasoning text is returned. These tokens are included in `OutputTokens`, not added to it. Run logs also record this count; call `GormRunLogger.AutoMigrate` to add the column to existing databases.
 
+Usage includes provider-reported cached and cache-write input tokens for both APIs. Chat Completions also exposes input and output audio tokens and accepted and rejected prediction tokens when reported. These detailed counts are breakdowns of input or output tokens and must not be added to the total. The same counts are recorded in run logs; run `AutoMigrate` to add new columns to an existing database. Fields not reported by a provider are zero.
+
 ## Embed prompts from files
 
 `SystemPrompt`, `InputTemplate`, and `OutputSchema` can be loaded inline, from separate files, or together from a prompt bundle. YAML frontmatter between `---` lines can also set `key`, `name`, `version`, `model`, `options`, `model_options`, `tools`, `output`, and `image`. The body separates the three text fields with `'''system-prompt`, `'''input-template`, and `'''output-schema`; each section ends with a separate `'''` line.
