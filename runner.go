@@ -332,12 +332,12 @@ func (r *Runner) Run(ctx context.Context, agent Agent, inputObject any, options 
 
 	// Send either the rendered input or the generated image prompt to the image provider.
 	if agent.Output == OutputImage || agent.Output == OutputImageAfterText {
-		image, response, err := r.runImage(ctx, agent, instructions, input, images, runOptions)
+		image, response, err := r.runImage(ctx, llmClient, agent, instructions, input, images, runOptions)
 		if err != nil {
 			return result, err
 		}
 		result.Images = []Image{image}
-		result.addMetadata(responseMetadataFromResponse(response, runOptions.PreviousResponseID))
+		result.addMetadata(response)
 	}
 	return result, nil
 }
@@ -770,29 +770,28 @@ func (r *Runner) runTextResponses(ctx context.Context, client *openai.Client, ag
 }
 
 // runImage executes an image request with the configured provider.
-func (r *Runner) runImage(ctx context.Context, agent Agent, instructions, input string, images []ImageInput, options RunOptions) (Image, *responses.Response, error) {
+func (r *Runner) runImage(ctx context.Context, client *openai.Client, agent Agent, instructions, input string, images []ImageInput, options RunOptions) (Image, ResponseMetadata, error) {
 	provider := agent.Image.Provider
 	if provider == "" {
 		provider = "openai"
 	}
 	prompt := strings.TrimSpace(instructions + "\n\n" + input)
 	if prompt == "" {
-		return Image{}, nil, errors.New("agent image prompt ist leer")
+		return Image{}, ResponseMetadata{}, errors.New("agent image prompt ist leer")
 	}
 	imageProvider := r.imageProviders[provider]
 	if imageProvider == nil {
-		return Image{}, nil, fmt.Errorf("unbekannter image provider %q", provider)
+		return Image{}, ResponseMetadata{}, fmt.Errorf("unbekannter image provider %q", provider)
 	}
 	imageOptions := map[string]any{}
 	for k, v := range agent.Image.Options {
 		imageOptions[k] = v
 	}
-	image, metadata, err := imageProvider.GenerateImage(ctx, ImageProviderRequest{Prompt: prompt, Model: agent.Image.Model, Options: imageOptions, Agent: agent, Instructions: instructions, Input: input, Images: images, RunOptions: options, Client: r.client})
+	image, metadata, err := imageProvider.GenerateImage(ctx, ImageProviderRequest{Prompt: prompt, Model: agent.Image.Model, Options: imageOptions, Agent: agent, Instructions: instructions, Input: input, Images: images, RunOptions: options, Client: client})
 	if err != nil {
-		return Image{}, nil, err
+		return Image{}, ResponseMetadata{}, err
 	}
-	response := &responses.Response{ID: metadata.ResponseID}
-	return image, response, nil
+	return image, ResponseMetadata{ID: metadata.ResponseID, PreviousResponseID: options.PreviousResponseID, Usage: metadata.Usage}, nil
 }
 
 // addReasoningEffort supplies the agent default unless provider options override it.

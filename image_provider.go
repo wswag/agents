@@ -61,8 +61,8 @@ type BFLImageProvider struct {
 	BaseURL    string
 }
 
-// OpenAIImageProvider implements OpenAI's image creation API
-type OpenAIImageProvider struct{ runner *Runner }
+// OpenAIImageProvider generates images using the request's Responses API client.
+type OpenAIImageProvider struct{}
 
 // GenerateImage generates an image from the provider request.
 func (p BFLImageProvider) GenerateImage(ctx context.Context, request ImageProviderRequest) (Image, ImageProviderMetadata, error) {
@@ -175,13 +175,18 @@ func (p OpenAIImageProvider) GenerateImage(ctx context.Context, req ImageProvide
 // generateOpenAI generates an image through the OpenAI API.
 func (p OpenAIImageProvider) generateOpenAI(ctx context.Context, req ImageProviderRequest) (Image, *responses.Response, error) {
 	agent, instructions, input, images, options := req.Agent, req.Instructions, req.Input, req.Images, req.RunOptions
-	r := p.runner
-	imageModel := agent.Image.Model
+	if req.Client == nil {
+		return Image{}, nil, errors.New("image provider client ist nicht gesetzt")
+	}
+	if input == "" && instructions == "" {
+		input = req.Prompt
+	}
+	imageModel := req.Model
 	if imageModel == "" {
 		imageModel = DefaultImageModel
 	}
 	imageOptions := map[string]any{}
-	for key, value := range agent.Image.Options {
+	for key, value := range req.Options {
 		imageOptions[key] = value
 	}
 	size, _ := imageOptions["size"].(string)
@@ -206,6 +211,11 @@ func (p OpenAIImageProvider) generateOpenAI(ctx context.Context, req ImageProvid
 		}})
 	}
 	imageTool := map[string]any{"type": "image_generation", "model": imageModel, "size": size}
+	for key, value := range imageOptions {
+		if key != "type" && key != "model" {
+			imageTool[key] = value
+		}
+	}
 	quality, _ := imageOptions["quality"].(string)
 	if quality == "" {
 		quality = agent.Image.Quality
@@ -251,7 +261,7 @@ func (p OpenAIImageProvider) generateOpenAI(ctx context.Context, req ImageProvid
 	if err := json.Unmarshal(body, &params); err != nil {
 		return Image{}, nil, fmt.Errorf("agent image request in SDK-parameter umwandeln: %w", err)
 	}
-	response, err := r.client.Responses.New(ctx, params, option.WithRequestBody("application/json", body))
+	response, err := req.Client.Responses.New(ctx, params, option.WithRequestBody("application/json", body))
 	if err != nil {
 		return Image{}, nil, fmt.Errorf("agent %q bildgenerierung: %w", agent.Key, err)
 	}

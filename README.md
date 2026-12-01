@@ -219,7 +219,7 @@ result, err := runner.Run(ctx, photoAgent, PhotoContext{
 
 Image agents specify the provider and model with `Image.Provider` and `Image.Model`, and provider-specific parameters in `Image.Options`. For the OpenAI image provider, `size`, `quality`, and `output_format` can be set in `Image.Options`. Supported output formats are `png`, `jpeg`, and `webp`; the default is `png`. If no size or quality is specified, `1024x1024` and `low` are used. Without a model override, the OpenAI provider uses `agents.DefaultImageModel` (`gpt-image-2.5-flare`). The top-level `Image.Size`, `Image.Quality`, and `Image.OutputFormat` fields are legacy compatibility settings.
 
-Image providers implement `ImageProvider` and are registered with `Runner.RegisterImageProvider`. Providers manage their own credentials. For example, register BFL with `agents.BFLImageProvider{APIKey: os.Getenv("BFL_API_KEY")}`; the definition specifies the provider, model, and model-specific options under `image`:
+Image providers implement `ImageProvider` and are registered with `Runner.RegisterImageProvider`. Register the Responses API image provider with `runner.RegisterImageProvider("openai", agents.OpenAIImageProvider{})`; it uses the LLM provider selected for the run, including its endpoint and credentials. Other providers can manage their own credentials. For example, register BFL with `agents.BFLImageProvider{APIKey: os.Getenv("BFL_API_KEY")}`; the definition specifies the provider, model, and model-specific options under `image`:
 
 ```yaml
 image:

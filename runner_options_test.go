@@ -168,30 +168,40 @@ Text
 // TestImageRequestOptionsEndToEnd checks image request options end to end.
 func TestImageRequestOptionsEndToEnd(t *testing.T) {
 	var request map[string]any
+	var host string
 	client := &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		host = r.URL.Host
 		if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
 			t.Fatal(err)
 		}
-		body := `{"id":"image-response","output":[{"type":"image_generation_call","id":"call","result":"aGVsbG8="}]}`
+		body := `{"id":"image-response","usage":{"input_tokens":12,"output_tokens":3,"total_tokens":15},"output":[{"type":"image_generation_call","id":"call","result":"aGVsbG8="}]}`
 		return &http.Response{StatusCode: 200, Header: http.Header{"Content-Type": []string{"application/json"}}, Body: io.NopCloser(strings.NewReader(body)), Request: r}, nil
 	})}
 	runner := NewRunner(RunnerConfig{APIKey: "test", BaseURL: "http://mock/v1", HTTPClient: client})
-	if err := runner.RegisterImageProvider("openai", OpenAIImageProvider{runner: runner}); err != nil {
+	if err := runner.RegisterLLMProvider("alternate", LLMProviderConfig{APIKey: "alternate-key", BaseURL: "http://alternate/v1"}); err != nil {
 		t.Fatal(err)
 	}
-	agent := Agent{Key: "image", Model: "text-model", ReasoningEffort: "medium", SystemPrompt: "draw", InputTemplate: "cat", Output: OutputImage, Options: map[string]any{"vendor_option": true}, Image: ImageOptions{Model: "image-model"}}
-	result, err := runner.Run(context.Background(), agent, nil, RunOptions{PreviousResponseID: "previous", RequestOptions: map[string]any{"tools": "forbidden", "store": true, "model": "wrong", "vendor_option": "override"}})
+	if err := runner.RegisterImageProvider("openai", OpenAIImageProvider{}); err != nil {
+		t.Fatal(err)
+	}
+	agent := Agent{Key: "image", Model: "text-model", ReasoningEffort: "medium", SystemPrompt: "draw", InputTemplate: "cat", Output: OutputImage, Options: map[string]any{"vendor_option": true}, Image: ImageOptions{Model: "image-model", Options: map[string]any{"background": "transparent", "size": "1024x1536", "model": "wrong"}}}
+	result, err := runner.Run(context.Background(), agent, nil, RunOptions{Provider: "alternate", PreviousResponseID: "previous", RequestOptions: map[string]any{"tools": "forbidden", "store": true, "model": "wrong", "vendor_option": "override"}})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(result.Images) != 1 || string(result.Images[0].Data) != "hello" {
 		t.Fatalf("unexpected result: %+v", result)
 	}
+	if host != "alternate" || result.Usage.TotalTokens != 15 {
+		t.Fatalf("wrong provider or usage: host=%q result=%+v", host, result)
+	}
 	if request["model"] != "text-model" || request["store"] != false || request["previous_response_id"] != "previous" || request["vendor_option"] != "override" {
 		t.Fatalf("unexpected request: %#v", request)
 	}
-	if _, ok := request["tools"].([]any); !ok {
+	if toolList, ok := request["tools"].([]any); !ok {
 		t.Fatalf("tools overwritten: %#v", request)
+	} else if tool := toolList[0].(map[string]any); tool["background"] != "transparent" || tool["size"] != "1024x1536" || tool["model"] != "image-model" {
+		t.Fatalf("incorrect image options: %#v", tool)
 	}
 	if reasoning, ok := request["reasoning"].(map[string]any); !ok || reasoning["effort"] != "medium" {
 		t.Fatalf("missing image reasoning effort: %#v", request)
