@@ -65,6 +65,8 @@ type Result struct {
 	// AgentMetadata is a JSON object describing the resolved agent and run configuration.
 	AgentMetadata      json.RawMessage
 	Text               string
+	ReasoningText      string
+	ReasoningSummary   string
 	Images             []Image
 	ResponseID         string
 	ResponseIDs        []string
@@ -78,6 +80,8 @@ type ResponseMetadata struct {
 	ID                 string
 	PreviousResponseID string
 	Usage              TokenUsage
+	ReasoningText      string
+	ReasoningSummary   string
 }
 
 // RunOptions carries request-level cache and conversation state.
@@ -318,6 +322,8 @@ func (r *Runner) Run(ctx context.Context, agent Agent, inputObject any, options 
 			return result, err
 		}
 		result.Text = text
+		result.ReasoningText = metadata.ReasoningText
+		result.ReasoningSummary = metadata.ReasoningSummary
 		result.addMetadata(metadata)
 		if effectivePromptGuard(agent.PromptGuard) != "" {
 			if err := checkPromptBlock(result); err != nil {
@@ -716,14 +722,22 @@ func (r *Runner) runText(ctx context.Context, client *openai.Client, agent Agent
 		return "", ResponseMetadata{}, fmt.Errorf("agent %q ausführen: %w", agent.Key, err)
 	}
 	text := ""
+	reasoning := ""
 	if len(response.Choices) > 0 {
 		text = strings.TrimSpace(response.Choices[0].Message.Content)
-	}
-	if text == "" {
-		return "", ResponseMetadata{}, fmt.Errorf("agent %q lieferte keinen text", agent.Key)
+		var message struct {
+			ReasoningContent string `json:"reasoning_content"`
+			Reasoning        string `json:"reasoning"`
+		}
+		if json.Unmarshal([]byte(response.Choices[0].Message.RawJSON()), &message) == nil {
+			reasoning = message.ReasoningContent
+			if reasoning == "" {
+				reasoning = message.Reasoning
+			}
+		}
 	}
 	usage := TokenUsage{InputTokens: response.Usage.PromptTokens, OutputTokens: response.Usage.CompletionTokens, TotalTokens: response.Usage.TotalTokens}
-	return text, ResponseMetadata{ID: response.ID, Usage: usage}, nil
+	return text, ResponseMetadata{ID: response.ID, Usage: usage, ReasoningText: reasoning}, nil
 }
 
 // runTextResponses executes a text request through the Responses API.
@@ -762,11 +776,21 @@ func (r *Runner) runTextResponses(ctx context.Context, client *openai.Client, ag
 		return "", ResponseMetadata{}, fmt.Errorf("agent %q ausführen: %w", agent.Key, err)
 	}
 	text := strings.TrimSpace(response.OutputText())
-	if text == "" {
-		return "", ResponseMetadata{}, fmt.Errorf("agent %q lieferte keinen text", agent.Key)
+	var reasoningText, reasoningSummary []string
+	for _, item := range response.Output {
+		if item.Type != "reasoning" {
+			continue
+		}
+		reasoning := item.AsReasoning()
+		for _, part := range reasoning.Content {
+			reasoningText = append(reasoningText, part.Text)
+		}
+		for _, part := range reasoning.Summary {
+			reasoningSummary = append(reasoningSummary, part.Text)
+		}
 	}
 	usage := TokenUsage{InputTokens: response.Usage.InputTokens, CachedTokens: response.Usage.InputTokensDetails.CachedTokens, CacheWriteTokens: response.Usage.InputTokensDetails.CacheWriteTokens, OutputTokens: response.Usage.OutputTokens, TotalTokens: response.Usage.TotalTokens}
-	return text, ResponseMetadata{ID: response.ID, PreviousResponseID: options.PreviousResponseID, Usage: usage}, nil
+	return text, ResponseMetadata{ID: response.ID, PreviousResponseID: options.PreviousResponseID, Usage: usage, ReasoningText: strings.Join(reasoningText, "\n"), ReasoningSummary: strings.Join(reasoningSummary, "\n")}, nil
 }
 
 // runImage executes an image request with the configured provider.
