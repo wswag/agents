@@ -14,6 +14,48 @@ type roundTripFunc func(*http.Request) (*http.Response, error)
 // RoundTrip executes the configured HTTP transport function.
 func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
 
+// TestImageInputSentToTextProvider checks that image data reaches both text APIs.
+func TestImageInputSentToTextProvider(t *testing.T) {
+	for _, mode := range []ConversationMode{ConversationModeChatCompletions, ConversationModeResponses} {
+		t.Run(string(mode), func(t *testing.T) {
+			var request map[string]any
+			client := &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+				if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
+					t.Fatal(err)
+				}
+				body := `{"id":"chat","choices":[{"message":{"content":"description"}}]}`
+				if mode == ConversationModeResponses {
+					body = `{"id":"response","output":[{"type":"message","content":[{"type":"output_text","text":"description"}]}]}`
+				}
+				return &http.Response{StatusCode: 200, Header: http.Header{"Content-Type": []string{"application/json"}}, Body: io.NopCloser(strings.NewReader(body)), Request: r}, nil
+			})}
+			runner := NewRunner(RunnerConfig{APIKey: "test", BaseURL: "http://mock/v1", HTTPClient: client})
+			agent := Agent{Key: "photo", Model: "vision", SystemPrompt: "Describe the image.", InputTemplate: "Task: {{.Purpose}}"}
+			input := struct {
+				Purpose string
+				Photo   ImageInput
+			}{Purpose: "describe", Photo: ImageInput{MIMEType: "image/jpeg", Data: []byte("photo")}}
+			if _, err := runner.Run(context.Background(), agent, input, RunOptions{ConversationMode: mode}); err != nil {
+				t.Fatal(err)
+			}
+			var content []any
+			if mode == ConversationModeResponses {
+				content = request["input"].([]any)[0].(map[string]any)["content"].([]any)
+			} else {
+				content = request["messages"].([]any)[1].(map[string]any)["content"].([]any)
+			}
+			image := content[1].(map[string]any)
+			if mode == ConversationModeResponses {
+				if image["type"] != "input_image" || image["image_url"] != "data:image/jpeg;base64,cGhvdG8=" {
+					t.Fatalf("unexpected image content: %#v", image)
+				}
+			} else if image["type"] != "image_url" || image["image_url"].(map[string]any)["url"] != "data:image/jpeg;base64,cGhvdG8=" {
+				t.Fatalf("unexpected image content: %#v", image)
+			}
+		})
+	}
+}
+
 // TestRequestOptionsSentToProviders checks that provider requests include the correct options.
 func TestRequestOptionsSentToProviders(t *testing.T) {
 	for _, mode := range []ConversationMode{ConversationModeChatCompletions, ConversationModeResponses} {
