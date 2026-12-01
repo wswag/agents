@@ -132,6 +132,7 @@ func NewRunner(config RunnerConfig) *Runner {
 	return runner
 }
 
+// RegisterLLMProvider registers a named language model provider.
 func (r *Runner) RegisterLLMProvider(name string, config LLMProviderConfig, clients ...*http.Client) error {
 	if r == nil {
 		return errors.New("agent runner ist nicht initialisiert")
@@ -161,6 +162,7 @@ func (r *Runner) RegisterLLMProvider(name string, config LLMProviderConfig, clie
 	return nil
 }
 
+// SetDefaultLLMProvider selects the default language model provider.
 func (r *Runner) SetDefaultLLMProvider(name string) error {
 	if r == nil || r.llmProviders[name] == nil {
 		return fmt.Errorf("unbekannter LLM provider %q", name)
@@ -169,6 +171,7 @@ func (r *Runner) SetDefaultLLMProvider(name string) error {
 	return nil
 }
 
+// llmClient resolves the language model client for a run.
 func (r *Runner) llmClient(agent Agent, options RunOptions) (*openai.Client, error) {
 	name := options.Provider
 	if name == "" {
@@ -200,6 +203,7 @@ func (r *Runner) Run(ctx context.Context, agent Agent, inputObject any, options 
 		runOptions = options[0]
 	}
 	var frontmatter Agent
+	// Resolve input-dependent frontmatter before applying agent defaults.
 	systemPrompt, inputTemplate, outputSchema, frontmatter, err := resolveAgentPromptsWithInput(agent, inputObject)
 	if err != nil {
 		return Result{}, err
@@ -209,6 +213,7 @@ func (r *Runner) Run(ctx context.Context, agent Agent, inputObject any, options 
 	loggingRequested := loggingOptions.RunLog || loggingOptions.ContextLog || loggingOptions.ResponseLog
 	loggingEnabled := loggingRequested && r.logger != nil
 	var logRecord *RunLogRecord
+	// Persist only the categories explicitly enabled for this agent.
 	if loggingEnabled {
 		if loggingOptions.TTL < 0 {
 			return Result{}, errors.New("agent logging TTL darf nicht negativ sein")
@@ -251,6 +256,7 @@ func (r *Runner) Run(ctx context.Context, agent Agent, inputObject any, options 
 	if agent.Output != OutputText && agent.Output != OutputImage && agent.Output != OutputImageAfterText {
 		return Result{}, fmt.Errorf("unbekannter agent output-typ %q", agent.Output)
 	}
+	// Render the three prompt components independently for inspection and execution.
 	input, err := renderAgentTemplate(agent.Key+"-input", inputTemplate, inputObject)
 	if err != nil {
 		return Result{}, err
@@ -296,6 +302,7 @@ func (r *Runner) Run(ctx context.Context, agent Agent, inputObject any, options 
 	result := Result{PreviousResponseID: runOptions.PreviousResponseID, AgentMetadata: metadata, RenderedPrompt: map[string]string{
 		RenderedPromptSystem: renderedSystem, RenderedPromptOutputFormat: renderedOutput, RenderedPromptUserInput: input,
 	}}
+	// Mark user content as untrusted while keeping the returned templates unchanged.
 	if guard := effectivePromptGuard(agent.PromptGuard); guard != "" {
 		instructions += "\n\n" + promptGuardInputSpecification + "\n\n" + string(guard) + "\n\n" + promptGuardBlockSpecification
 		if input != "" {
@@ -304,7 +311,7 @@ func (r *Runner) Run(ctx context.Context, agent Agent, inputObject any, options 
 	}
 	images := collectImages(reflect.ValueOf(inputObject))
 
-	// always run text
+	// Generate text first, including the image prompt for two-stage image runs.
 	if agent.Output == OutputText || agent.Output == OutputImageAfterText {
 		text, metadata, err := r.runText(ctx, llmClient, agent, instructions, input, images, runOptions)
 		if err != nil {
@@ -323,7 +330,7 @@ func (r *Runner) Run(ctx context.Context, agent Agent, inputObject any, options 
 		}
 	}
 
-	// run image with the generated text
+	// Send either the rendered input or the generated image prompt to the image provider.
 	if agent.Output == OutputImage || agent.Output == OutputImageAfterText {
 		image, response, err := r.runImage(ctx, agent, instructions, input, images, runOptions)
 		if err != nil {
@@ -335,14 +342,17 @@ func (r *Runner) Run(ctx context.Context, agent Agent, inputObject any, options 
 	return result, nil
 }
 
+// resolveAgentPrompts resolves an agent’s prompt templates and metadata.
 func resolveAgentPrompts(agent Agent) (string, string, string, Agent, error) {
 	return resolveAgentPromptsInternal(agent, nil, false)
 }
 
+// resolveAgentPromptsWithInput resolves prompt templates with input-aware frontmatter.
 func resolveAgentPromptsWithInput(agent Agent, inputObject any) (string, string, string, Agent, error) {
 	return resolveAgentPromptsInternal(agent, inputObject, true)
 }
 
+// resolveAgentPromptsInternal loads prompt templates and optionally renders frontmatter.
 func resolveAgentPromptsInternal(agent Agent, inputObject any, renderFrontmatter bool) (string, string, string, Agent, error) {
 	bundle := map[string]string{}
 	var metadata Agent
@@ -393,6 +403,7 @@ func resolveAgentPromptsInternal(agent Agent, inputObject any, renderFrontmatter
 	return systemPrompt, inputTemplate, outputSchema, metadata, nil
 }
 
+// mergeAgentDefinition merges explicit agent settings with frontmatter defaults.
 func mergeAgentDefinition(explicit, frontmatter Agent) Agent {
 	if explicit.PromptGuard == "" {
 		explicit.PromptGuard = frontmatter.PromptGuard
@@ -451,10 +462,12 @@ func mergeAgentDefinition(explicit, frontmatter Agent) Agent {
 	return explicit
 }
 
+// isTemplateText reports whether text contains template actions.
 func isTemplateText(value string) bool {
 	return strings.Contains(value, "{{") && strings.Contains(value, "}}")
 }
 
+// promptPath returns the configured path for a prompt file.
 func promptPath(files *PromptFiles, get func(*PromptFiles) string) string {
 	if files == nil {
 		return ""
@@ -462,6 +475,7 @@ func promptPath(files *PromptFiles, get func(*PromptFiles) string) string {
 	return get(files)
 }
 
+// readAgentFile reads a prompt file from the configured filesystem.
 func readAgentFile(source fs.FS, path string) (string, error) {
 	if source == nil {
 		return "", fmt.Errorf("agent prompt datei %q angegeben, aber PromptFiles.FS ist nil", path)
@@ -473,14 +487,17 @@ func readAgentFile(source fs.FS, path string) (string, error) {
 	return string(content), nil
 }
 
+// parsePromptBundle parses a prompt bundle and its frontmatter.
 func parsePromptBundle(source string) (map[string]string, Agent, error) {
 	return parsePromptBundleInternal(source, nil, false)
 }
 
+// parsePromptBundleWithInput parses a prompt bundle with input-aware frontmatter.
 func parsePromptBundleWithInput(source string, inputObject any) (map[string]string, Agent, error) {
 	return parsePromptBundleInternal(source, inputObject, true)
 }
 
+// parsePromptBundleInternal parses prompt sections and optionally renders frontmatter.
 func parsePromptBundleInternal(source string, inputObject any, renderFrontmatter bool) (map[string]string, Agent, error) {
 	metadata := Agent{}
 	source = strings.ReplaceAll(source, "\r\n", "\n")
@@ -614,6 +631,7 @@ func parsePromptBundleInternal(source string, inputObject any, renderFrontmatter
 	return sections, metadata, nil
 }
 
+// addMetadata adds response metadata and token usage to the result.
 func (r *Result) addMetadata(metadata ResponseMetadata) {
 	if metadata.ID != "" {
 		r.ResponseID = metadata.ID
@@ -628,6 +646,7 @@ func (r *Result) addMetadata(metadata ResponseMetadata) {
 	r.Usage.TotalTokens += usage.TotalTokens
 }
 
+// responseMetadataFromResponse extracts response metadata from a provider response.
 func responseMetadataFromResponse(response *responses.Response, previousResponseID string) ResponseMetadata {
 	if response == nil {
 		return ResponseMetadata{}
@@ -635,6 +654,7 @@ func responseMetadataFromResponse(response *responses.Response, previousResponse
 	return ResponseMetadata{ID: response.ID, PreviousResponseID: previousResponseID, Usage: TokenUsage{InputTokens: response.Usage.InputTokens, CachedTokens: response.Usage.InputTokensDetails.CachedTokens, CacheWriteTokens: response.Usage.InputTokensDetails.CacheWriteTokens, OutputTokens: response.Usage.OutputTokens, TotalTokens: response.Usage.TotalTokens}}
 }
 
+// renderAgentTemplate renders a named template with the input object.
 func renderAgentTemplate(name, source string, inputObject any) (string, error) {
 	t, err := template.New(name).Option("missingkey=error").Parse(source)
 	if err != nil {
@@ -647,6 +667,7 @@ func renderAgentTemplate(name, source string, inputObject any) (string, error) {
 	return strings.TrimSpace(rendered.String()), nil
 }
 
+// runText executes a text request using the selected conversation mode.
 func (r *Runner) runText(ctx context.Context, client *openai.Client, agent Agent, instructions, input string, images []ImageInput, options RunOptions) (string, ResponseMetadata, error) {
 	mode := options.ConversationMode
 	if mode == "" {
@@ -681,6 +702,7 @@ func (r *Runner) runText(ctx context.Context, client *openai.Client, agent Agent
 		request["tools"] = agent.Tools
 	}
 	addRequestOptions(request, agent.Options, options.RequestOptions)
+	addReasoningEffort(request, agent.ReasoningEffort, false)
 	body, err := json.Marshal(request)
 	if err != nil {
 		return "", ResponseMetadata{}, fmt.Errorf("agent request serialisieren: %w", err)
@@ -704,6 +726,7 @@ func (r *Runner) runText(ctx context.Context, client *openai.Client, agent Agent
 	return text, ResponseMetadata{ID: response.ID, Usage: usage}, nil
 }
 
+// runTextResponses executes a text request through the Responses API.
 func (r *Runner) runTextResponses(ctx context.Context, client *openai.Client, agent Agent, instructions, input string, images []ImageInput, options RunOptions) (string, ResponseMetadata, error) {
 	if input == "" && len(images) == 0 {
 		return "", ResponseMetadata{}, errors.New("agent input ist leer")
@@ -725,6 +748,7 @@ func (r *Runner) runTextResponses(ctx context.Context, client *openai.Client, ag
 		request["tools"] = agent.Tools
 	}
 	addRequestOptions(request, agent.Options, options.RequestOptions)
+	addReasoningEffort(request, agent.ReasoningEffort, true)
 	body, err := json.Marshal(request)
 	if err != nil {
 		return "", ResponseMetadata{}, err
@@ -745,6 +769,7 @@ func (r *Runner) runTextResponses(ctx context.Context, client *openai.Client, ag
 	return text, ResponseMetadata{ID: response.ID, PreviousResponseID: options.PreviousResponseID, Usage: usage}, nil
 }
 
+// runImage executes an image request with the configured provider.
 func (r *Runner) runImage(ctx context.Context, agent Agent, instructions, input string, images []ImageInput, options RunOptions) (Image, *responses.Response, error) {
 	provider := agent.Image.Provider
 	if provider == "" {
@@ -770,13 +795,32 @@ func (r *Runner) runImage(ctx context.Context, agent Agent, instructions, input 
 	return image, response, nil
 }
 
+// addReasoningEffort supplies the agent default unless provider options override it.
+func addReasoningEffort(request map[string]any, effort string, responsesAPI bool) {
+	if strings.TrimSpace(effort) == "" {
+		return
+	}
+	if !responsesAPI {
+		if _, exists := request["reasoning_effort"]; !exists {
+			request["reasoning_effort"] = effort
+		}
+		return
+	}
+	if _, exists := request["reasoning"]; !exists {
+		request["reasoning"] = map[string]any{"effort": effort}
+	}
+}
+
+// addRunOptions adds conversation state to a provider request.
 func addRunOptions(request map[string]any, options RunOptions) {
 	if options.PreviousResponseID != "" {
 		request["previous_response_id"] = options.PreviousResponseID
 	}
 }
 
+// addRequestOptions merges provider options without overriding protected request fields.
 func addRequestOptions(request map[string]any, defaults, overrides map[string]any) {
+	// Protect runner-owned fields while allowing runtime options to override defaults.
 	protected := make(map[string]bool, len(request)+1)
 	for key := range request {
 		protected[key] = true
@@ -794,6 +838,7 @@ func addRequestOptions(request map[string]any, defaults, overrides map[string]an
 	}
 }
 
+// runMetadataJSON encodes identifying agent metadata for the run log.
 func runMetadataJSON(agent Agent) string {
 	metadata := map[string]string{}
 	if agent.Key != "" {
@@ -806,6 +851,7 @@ func runMetadataJSON(agent Agent) string {
 	return string(encoded)
 }
 
+// saveRunLog records the outcome and usage of an agent run.
 func saveRunLog(ctx context.Context, logger RunLogger, record *RunLogRecord, result *Result, runErr *error, options LoggingOptions) {
 	if record == nil || logger == nil {
 		return
@@ -840,6 +886,7 @@ func saveRunLog(ctx context.Context, logger RunLogger, record *RunLogRecord, res
 	}
 }
 
+// collectImages collects image inputs from an input value.
 func collectImages(value reflect.Value) []ImageInput {
 	if !value.IsValid() {
 		return nil

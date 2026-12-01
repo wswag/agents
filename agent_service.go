@@ -12,10 +12,12 @@ type AgentService struct {
 	repository AgentRepository
 }
 
+// NewAgentService creates a service backed by an agent repository.
 func NewAgentService(repository AgentRepository) *AgentService {
 	return &AgentService{repository: repository}
 }
 
+// Create creates a new agent definition.
 func (s *AgentService) Create(ctx context.Context, agent Agent) (Agent, error) {
 	if err := s.checkRepository(); err != nil {
 		return Agent{}, err
@@ -32,6 +34,7 @@ func (s *AgentService) Seed(ctx context.Context, agent Agent, nonce ...string) (
 	return s.repository.Seed(ctx, agent, nonce...)
 }
 
+// Get retrieves an agent definition by key and optional version.
 func (s *AgentService) Get(ctx context.Context, key string, versions ...string) (Agent, error) {
 	if err := s.checkRepository(); err != nil {
 		return Agent{}, err
@@ -43,6 +46,7 @@ func (s *AgentService) Get(ctx context.Context, key string, versions ...string) 
 	return s.repository.Get(ctx, strings.TrimSpace(key), version)
 }
 
+// Update creates an updated revision of an agent definition.
 func (s *AgentService) Update(ctx context.Context, key string, agent Agent) (Agent, error) {
 	if err := s.checkRepository(); err != nil {
 		return Agent{}, err
@@ -58,6 +62,7 @@ func (s *AgentService) Update(ctx context.Context, key string, agent Agent) (Age
 	return s.repository.Update(ctx, agent)
 }
 
+// Delete deletes an agent definition by key.
 func (s *AgentService) Delete(ctx context.Context, key string) error {
 	if err := s.checkRepository(); err != nil {
 		return err
@@ -65,6 +70,7 @@ func (s *AgentService) Delete(ctx context.Context, key string) error {
 	return s.repository.Delete(ctx, strings.TrimSpace(key))
 }
 
+// List lists agent definitions, optionally filtered by version.
 func (s *AgentService) List(ctx context.Context, versions ...string) ([]Agent, error) {
 	if err := s.checkRepository(); err != nil {
 		return nil, err
@@ -81,6 +87,7 @@ func (s *AgentService) Materialize(ctx context.Context, key string, versions ...
 	return s.Get(ctx, key, versions...)
 }
 
+// optionalVersion extracts at most one requested version.
 func optionalVersion(versions []string) (string, error) {
 	if len(versions) > 1 {
 		return "", errors.New("at most one agent definition version may be given")
@@ -91,6 +98,7 @@ func optionalVersion(versions []string) (string, error) {
 	return strings.TrimSpace(versions[0]), nil
 }
 
+// checkRepository checks that the agent repository is configured.
 func (s *AgentService) checkRepository() error {
 	if s == nil || s.repository == nil {
 		return errors.New("agent service has no agent repository")
@@ -98,6 +106,7 @@ func (s *AgentService) checkRepository() error {
 	return nil
 }
 
+// parseAgentDefinition parses a serialized agent definition.
 func parseAgentDefinition(source string) (AgentDefinition, Agent, error) {
 	sections, metadata, err := parsePromptBundle(source)
 	if err != nil {

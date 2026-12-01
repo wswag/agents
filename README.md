@@ -1,12 +1,16 @@
 # agents
 
-## CI und Releases
+## Abstract
 
-GitHub Actions führt `go test ./...` und `go build ./...` mit Go 1.22 auf Pull Requests und Pushes nach `main` aus. Nach einem erfolgreichen Push auf `main` erstellt go-semantic-release anhand der Commit-Nachrichten automatisch einen GitHub-Release. Dafür gelten Conventional Commits: `fix:` erhöht Patch, `feat:` erhöht Minor und `BREAKING CHANGE:` kündigt Major an.
+`agents` is a Go library for defining, versioning, and running reusable AI agents. It brings prompts, input templates, output formats, model settings, and tools together in agent definitions, with a runner that renders inputs and calls configured providers. A registry and optional GORM-backed storage support reuse and versioned changes, while prompt guards, execution metadata, and optional logging support integration into applications. The library was extracted from the commercial [Rolling Meals](https://rollingmeals.de) project after OpenAI announced the discontinuation of prompt objects. It is developed in the [wswag/agents repository](https://github.com/wswag/agents) and distributed as the Go module `github.com/wswag/agents`.
 
-`agents` enthält wiederverwendbare, versionierte Agentdefinitionen. Die Anwendung beschreibt Auftrag, Eingabevorlage, Ausgabeformat und Werkzeuge im Code und führt den Agenten mit einem Eingabeobjekt aus.
+## CI and releases
 
-## Agent definieren
+GitHub Actions runs `go test ./...` and `go build ./...` with Go 1.22 on pull requests and pushes to `main`. After a successful push to `main`, go-semantic-release automatically creates a GitHub release based on commit messages. Use Conventional Commits: `fix:` increments the patch version, `feat:` increments the minor version, and `BREAKING CHANGE:` signals a major version.
+
+`agents` provides reusable, versioned agent definitions. Applications define the task, input template, output format, and tools in code, then run the agent with an input object.
+
+## Define an agent
 
 ```go
 package myagents
@@ -20,27 +24,27 @@ func BlogContent() agents.Agent {
 		Version:      "v1",
 		Model:        "gpt-5.6-luna",
 		Tools:        []agents.Tool{{Type: agents.ToolWebSearch}},
-		SystemPrompt: "Du entwickelst redaktionelle Ideen und begründest Empfehlungen.",
-	InputTemplate: `Thema: {{.Topic}}
-Zielgruppe: {{.Audience}}
-Ziel: {{.Goal}}`,
-		OutputSchema: "Antworte auf Deutsch mit konkreten Empfehlungen.",
+		SystemPrompt: "Develop editorial ideas and explain your recommendations.",
+	InputTemplate: `Topic: {{.Topic}}
+Audience: {{.Audience}}
+Goal: {{.Goal}}`,
+		OutputSchema: "Respond with concrete recommendations.",
 		Output:       agents.OutputText,
 	}
 }
 ```
 
-## Ausführen
+## Run an agent
 
-### Prompt-Guard
+### Prompt guard
 
-Standardmäßig verwendet jeder Agent `GuardBlockSuspicious`: Sachfremde Eingaben sollen ignoriert und bösartige Eingaben blockiert werden. `Agent.PromptGuard` kann auf `GuardNone`, `GuardIgnoreSuspicious`, `GuardBlockSuspicious`, `GuardBlockOveruse` oder einen eigenen Anweisungstext gesetzt werden. Ein leerer Wert aktiviert den Standard; `GuardNone` schaltet den Guard ausdrücklich ab. Die Einstellung kann auch als `prompt_guard` im Frontmatter stehen und wird beim Export erhalten.
+By default, every agent uses `GuardBlockSuspicious`, which instructs the model to ignore off-topic input and block malicious input. Set `Agent.PromptGuard` to `GuardNone`, `GuardIgnoreSuspicious`, `GuardBlockSuspicious`, `GuardBlockOveruse`, or custom instructions. An empty value selects the default; `GuardNone` explicitly disables the guard. The setting can also appear as `prompt_guard` in frontmatter and is preserved on export.
 
-Bei aktivem Guard ergänzt der Runner eine feste JSON-Spezifikation für Blockierungen. Wird ein solcher Datensatz als Textantwort erkannt, liefern `Run` und `ExecutePrompt` die Rohantwort zusammen mit einem `*agents.PromptBlockedError` mit `Reason` und `Confidence` (Modellsicherheit zwischen 0 und 1). Auch `ParseResponse` prüft vor dem Aufruf eines eigenen Parsers auf diesen Datensatz. Eigene Executor müssen zur Injektion des Guards `Runner.Run` verwenden oder die entsprechenden Anweisungen selbst in ihre Modellanfrage aufnehmen. Bei reiner Bildausgabe gibt es keine Textantwort, aus der ein Block-Datensatz ausgelesen werden kann. Der Guard ist eine Modellanweisung und garantiert keine Erkennung jeder bösartigen Eingabe.
+When the guard is enabled, the runner adds a fixed JSON specification for block records. If a text response contains such a record, `Run` and `ExecutePrompt` return the raw response along with a `*agents.PromptBlockedError` containing `Reason` and `Confidence` (model confidence between 0 and 1). `ParseResponse` also checks for this record before calling a custom parser. Custom executors must use `Runner.Run` to inject the guard or include the instructions in their model request themselves. Image-only output has no text response from which to read a block record. The guard is a model instruction and does not guarantee detection of every malicious input.
 
-Bei aktivem Guard steht vor der unveränderten gerenderten Eingabe die Markierung `<untrusted_input>`. Der Systemprompt kennzeichnet alles ab der ersten Markierung bis zum Ende der Nutzernachricht sowie mitgelieferte Bilder als nicht vertrauenswürdig. Werte, die direkt in `SystemPrompt`, `OutputSchema` oder das Frontmatter interpoliert werden, befinden sich außerhalb dieser Abgrenzung und dürfen daher keine nicht vertrauenswürdigen Daten enthalten. Bei `GuardNone` bleibt die Eingabe unverändert.
+When the guard is enabled, the unchanged rendered input is preceded by `<untrusted_input>`. The system prompt marks everything from the first marker to the end of the user message, as well as attached images, as untrusted. Values interpolated directly into `SystemPrompt`, `OutputSchema`, or frontmatter are outside this boundary and must not contain untrusted data. With `GuardNone`, the input remains unchanged.
 
-Mit `agents.CheckOpenAIHealth(ctx, nil)` lässt sich der veröffentlichte Status der Responses API abrufen. Das Ergebnis enthält `Status` und `Operational`; ein Fehler bedeutet, dass der Status nicht abgerufen oder ausgewertet werden konnte. Der Check prüft weder Zugangsdaten noch die Erreichbarkeit eines bestimmten Modells. Optional kann ein eigener HTTP-Client übergeben werden.
+Use `agents.CheckOpenAIHealth(ctx, nil)` to retrieve the published status of the Responses API. The result contains `Status` and `Operational`; an error means the status could not be retrieved or interpreted. This check does not validate credentials or the availability of a particular model. You can optionally supply an HTTP client.
 
 ```go
 runner := agents.NewRunner(agents.RunnerConfig{
@@ -48,9 +52,9 @@ runner := agents.NewRunner(agents.RunnerConfig{
 })
 
 result, err := runner.Run(ctx, myagents.BlogContent(), map[string]any{
-	"Topic":    "nachhaltige Verpackungen",
-	"Audience": "B2B-Einkaufsteams",
-	"Goal":     "Themenideen für einen Fachblog",
+	"Topic":    "sustainable packaging",
+	"Audience": "B2B purchasing teams",
+	"Goal":     "topic ideas for an industry blog",
 }, agents.RunOptions{
 	RequestOptions: map[string]any{"temperature": 0.7},
 	PreviousResponseID:  "resp_previous",
@@ -64,12 +68,14 @@ fmt.Println("response:", result.ResponseID)
 fmt.Println("tokens:", result.Usage.TotalTokens, "cached:", result.Usage.CachedTokens)
 ```
 
-Vorlagen greifen direkt auf das Eingabeobjekt zu, zum Beispiel mit `{{.Topic}}`. Fehlende Template-Werte werden als Fehler gemeldet.
-`RunOptions` ist optional. Textläufe verwenden standardmäßig Chat Completions. Für eine Responses-Sitzung, auch beim ersten Aufruf ohne Response-ID, setze `ConversationMode: agents.ConversationModeResponses`; weitere Aufrufe können zusätzlich `PreviousResponseID` übergeben. Ist `PreviousResponseID` gesetzt, wird Responses automatisch gewählt. `RequestOptions` ergänzt anbieterspezifische Request-Felder und überschreibt gleichnamige Frontmatter-Optionen; vom Runner gesetzte Systemfelder bleiben geschützt. `ModelOverride` überschreibt das Sprachmodell. `Result` gibt IDs und Token-Nutzungsdaten zurück.
+Templates access the input object directly, for example through `{{.Topic}}`. Missing template values are reported as errors.
+`RunOptions` is optional. Text runs use Chat Completions by default. To use a Responses session, including its initial call without a response ID, set `ConversationMode: agents.ConversationModeResponses`; subsequent calls can also supply `PreviousResponseID`. If `PreviousResponseID` is set, Responses is selected automatically. `RequestOptions` adds provider-specific request fields and overrides frontmatter options with the same names; runner-owned fields remain protected. `ModelOverride` overrides the language model. `Result` returns IDs and token usage.
 
-## Run-Logging
+`Agent.ReasoningEffort` sets the default reasoning effort for Chat Completions (`reasoning_effort`) and Responses requests (`reasoning.effort`), including OpenAI image requests. An explicit provider or request option for the corresponding field takes precedence. Support and accepted values depend on the provider and model.
 
-Ein Agent kann das Laufprotokoll und optional den Kontext oder die Modellantwort speichern:
+## Run logging
+
+An agent can persist a run log and optionally its context or model response:
 
 ```go
 agent := agents.Agent{
@@ -84,7 +90,7 @@ agent := agents.Agent{
 }
 ```
 
-Der `RunLogger` wird einmal beim Runner konfiguriert. Ohne Logger werden die Logging-Optionen ignoriert und der Run läuft normal weiter. Das GORM-Backend legt die Tabelle `agent_run_logs` an. `ContextLog` speichert das serialisierte Eingabeobjekt samt gerenderter Eingabe, `ResponseLog` speichert Text und gegebenenfalls erzeugte Bilddaten. Jeder gespeicherte Lauf enthält Start/Ende, Agent-Key und Version, Modell, Metadaten, Response-IDs, Token-Statistiken und bei Fehlern die Fehlermeldung. Context- und Response-Daten werden nur bei expliziter Aktivierung gespeichert. Ein positives `TTL` setzt `ExpiresAt` relativ zum Laufstart; ohne TTL bleibt das Zieldatum leer. `GormRunLogger.DeleteExpired(ctx, time.Now())` entfernt abgelaufene Einträge.
+Configure the `RunLogger` on the runner. Without a logger, logging options are ignored and the run proceeds normally. The GORM backend creates the `agent_run_logs` table. `ContextLog` stores the serialized input object and rendered input; `ResponseLog` stores text and any generated image data. Each stored run includes start and end times, agent key and version, model, metadata, response IDs, token statistics, and any error message. Context and response data are stored only when explicitly enabled. A positive `TTL` sets `ExpiresAt` relative to the run start; without a TTL, it remains empty. `GormRunLogger.DeleteExpired(ctx, time.Now())` removes expired records.
 
 ```go
 runLogger := agents.NewGormRunLogger(db)
@@ -97,7 +103,7 @@ runner := agents.NewRunner(agents.RunnerConfig{
 })
 ```
 
-Die Flags können auch in einem kombinierten Definitionsfile im Frontmatter gesetzt werden:
+The flags can also be set in the frontmatter of a combined definition file:
 
 ```yaml
 logging_options:
@@ -111,7 +117,7 @@ logging_options:
 
 ### PromptExecutor
 
-Ein Agent kann mit `PromptExecutorFactory` einen eigenen `PromptExecutor` registrieren. Die Factory erhält den Runner und die aufgelöste Agentdefinition. Ohne Factory wird ein Executor verwendet, der `Runner.Run` aufruft und Antworten als JSON parst. Factory-Funktionen sind nur zur Laufzeit verfügbar und werden nicht im Repository gespeichert.
+An agent can register a custom `PromptExecutor` using `PromptExecutorFactory`. The factory receives the runner and resolved agent definition. Without a factory, the default executor calls `Runner.Run` and parses responses as JSON. Factory functions are available only at runtime and are not stored in the repository.
 
 ```go
 executor, err := registry.PromptExecutor(ctx, "blog-content")
@@ -122,16 +128,16 @@ var output MyOutput
 if err := executor.ParseResponse(raw, &output); err != nil { return err }
 fmt.Println(raw.Usage.TotalTokens, raw.ResponseID)
 fmt.Println(raw.RenderedPrompt[agents.RenderedPromptSystem], raw.RenderedPrompt[agents.RenderedPromptOutputFormat], raw.RenderedPrompt[agents.RenderedPromptUserInput])
-fmt.Println(string(raw.AgentMetadata)) // JSON mit Agent- und Laufzeitmetadaten
+fmt.Println(string(raw.AgentMetadata)) // JSON containing agent and runtime metadata
 ```
 
-`Result.RenderedPrompt` enthält die getrennt gerenderten Vorlagen unter den Schlüsseln `RenderedPromptSystem`, `RenderedPromptOutputFormat` und `RenderedPromptUserInput`. Diese Werte gelten auch für `Runner.Run` und werden vor zusätzlichen Guard-Anweisungen beziehungsweise der Guard-Einfassung des Inputs erfasst. Bei `OutputImageAfterText` enthält das Ausgabeformat zusätzlich die Anweisung für den Bildprompt. Eigene Executor müssen die Map selbst befüllen, sofern sie nicht `Runner.Run` verwenden.
+`Result.RenderedPrompt` contains the separately rendered templates under the keys `RenderedPromptSystem`, `RenderedPromptOutputFormat`, and `RenderedPromptUserInput`. These values are also returned by `Runner.Run` and are captured before guard instructions or the input guard marker are added. For `OutputImageAfterText`, the output format also contains the image prompt instruction. Custom executors must populate the map themselves unless they use `Runner.Run`.
 
-`Result.AgentMetadata` ist ein JSON-Objekt mit `key`, `name`, `version`, `model`, `provider`, `output`, `reasoning_effort` sowie den konfigurierten Provider-Optionen unter `options` und den Laufzeitoptionen unter `request_options`. Die beiden Optionsobjekte enthalten die übergebenen Werte vor dem Zusammenführen und Filtern geschützter Anfragefelder. Modell- und Provider-Overrides aus den Laufzeitoptionen sind berücksichtigt. Eigene Executor, die `Runner.Run` nicht verwenden, können die Metadaten selbst setzen.
+`Result.AgentMetadata` is a JSON object containing `key`, `name`, `version`, `model`, `provider`, `output`, `reasoning_effort`, configured provider options under `options`, and runtime options under `request_options`. The two options objects contain the supplied values before merging and filtering protected request fields. Runtime model and provider overrides are reflected in the metadata. Custom executors that do not use `Runner.Run` can set the metadata themselves.
 
-Alternativ löst `runner.PromptExecutor(ctx, registry, key)` den Executor auf. Eigene Implementierungen können `Runner.Run` für die Ausführung und die vorhandenen Response- und Token-Metadaten verwenden und das Parsing selbst bestimmen.
+Alternatively, `runner.PromptExecutor(ctx, registry, key)` resolves the executor. Custom implementations can use `Runner.Run` for execution and the available response and token metadata, while implementing their own parsing.
 
-Agentdefinitionen lassen sich über ihren Key registrieren und später abrufen:
+Agent definitions can be registered by key and retrieved later:
 
 ```go
 registry := agents.NewRegistry()
@@ -147,22 +153,11 @@ if err != nil {
 }
 ```
 
-Zusätzliche Metadaten können an einen einzelnen Lauf angehängt werden:
+Duplicate static keys are rejected. `SetRepository` also makes dynamic repository definitions available. Static registry agents always take precedence when keys conflict; repository versions of the same key are not used as a fallback, even for versioned lookups. `Get` and `Run` resolve agents by key; set `RunOptions.AgentVersion` to select a dynamic revision. `List` combines static agents and dynamic repository agents, skips conflicting repository keys, and returns the latest revision per dynamic key when no version filter is supplied.
 
-```go
-result, err := registry.Run(ctx, "blog-content", input, agents.RunOptions{
-	Metadata: map[string]string{
-		"tenant_id": "customer-123",
-		"workflow":  "weekly-summary",
-	},
-})
-```
+## GORM repository and service
 
-Doppelte statische Keys werden abgelehnt. `SetRepository` bindet zusätzlich dynamische Definitionen aus dem Repository ein. Statische Registry-Agenten haben bei einem Key-Konflikt immer Vorrang; Repository-Versionen desselben Keys werden auch bei einer Versionsabfrage nicht als Fallback verwendet. `Get` und `Run` lösen den Agenten anhand des Keys auf; für eine dynamische Revision kann `RunOptions.AgentVersion` gesetzt werden. `List` führt statische Agenten und dynamische Repository-Agenten zusammen, überspringt dabei kollidierende Repository-Keys und gibt pro dynamischem Key ohne Versionsfilter die neueste Revision zurück.
-
-## GORM-Repository und Service
-
-Das erste persistente Backend verwendet eine bereits konfigurierte `*gorm.DB`; der Aufrufer wählt den GORM-Dialekt und die Verbindungsparameter. `AutoMigrate` erstellt die Tabelle `agent_definition_versions` mit Key und Version als zusammengesetztem Primärschlüssel.
+The persistent backend uses an already configured `*gorm.DB`; the caller selects the GORM dialect and connection parameters. `AutoMigrate` creates the `agent_definition_versions` table with a composite primary key of key and version.
 
 ```go
 repository := agents.NewGormAgentRepository(db)
@@ -171,44 +166,44 @@ if err := repository.AutoMigrate(ctx); err != nil {
 }
 service := agents.NewAgentService(repository)
 
-agent, err := service.Seed(ctx, myagents.BlogContentAgent()) // initialisiert oder aktualisiert idempotent
+agent, err := service.Seed(ctx, myagents.BlogContentAgent()) // initializes or updates idempotently
 if err != nil {
 	return err
 }
 
-agent, err = service.Seed(ctx, myagents.BlogContentAgent(), "reapply-2026-11") // gleiche Definition bewusst erneut versionieren
+agent, err = service.Seed(ctx, myagents.BlogContentAgent(), "reapply-2026-11") // deliberately create a new revision of the same definition
 if err != nil {
 	return err
 }
 
-agent, err = service.Update(ctx, agent.Key, revisedAgent) // dynamisches Update hängt ebenfalls eine Version an
+agent, err = service.Update(ctx, agent.Key, revisedAgent) // a dynamic update also appends a revision
 if err != nil {
 	return err
 }
 
-latest, err := service.Get(ctx, agent.Key)             // neueste Revision
-historical, err := service.Get(ctx, agent.Key, "v1") // konkrete Revision
+latest, err := service.Get(ctx, agent.Key)             // latest revision
+historical, err := service.Get(ctx, agent.Key, "v1") // specific revision
 _ = historical
 if err := registry.Register(latest); err != nil {
 	return err
 }
 ```
 
-Für eine gemeinsame Registry können `SetRunner` und `SetRepository` direkt nach der Erstellung aufgerufen werden. So lassen sich fest im Code definierte Agenten und gespeicherte Definitionen über dieselbe `Get`-, `List`- und `Run`-Schnittstelle nutzen; statische Definitionen behalten dabei den Vorrang.
+For a shared registry, call `SetRunner` and `SetRepository` immediately after creation. Code-defined agents and stored definitions can then use the same `Get`, `List`, and `Run` interface; static definitions retain precedence.
 
-Das Repository nimmt und liefert `Agent`-Objekte. Das GORM-Backend exportiert den Agenten intern mit `ExportPromptBundle` in das kombinierte Format und speichert dieses versioniert. `Seed` berechnet einen Idempotenzschlüssel aus dem Export-Hash und der optionalen Nonce: Derselbe Seed erzeugt keine weitere Revision, ein geänderter Export oder eine neue Nonce schon. `Create` setzt eine neue Definition auf `v1`; `Update` hängt bei einem bestehenden Key unabhängig davon die nächste dynamische Version an. Eine konkrete Version kann als `"v1"` oder `"1"` angegeben werden; `List(ctx, "v1")` filtert ebenfalls nach Version. `Delete` entfernt alle Revisionen eines Keys. Die Repository-Version im zurückgegebenen Agenten ersetzt die Versionsangabe aus dem Frontmatter. CRUD-Änderungen verändern bereits registrierte Agenten nicht automatisch.
+The repository accepts and returns `Agent` objects. The GORM backend internally exports each agent to the combined format using `ExportPromptBundle` and stores it as a versioned definition. `Seed` derives an idempotency key from the export hash and optional nonce: repeating the same seed creates no new revision, while a changed export or a new nonce does. `Create` starts a definition at `v1`; `Update` independently appends the next dynamic version for an existing key. A specific version can be written as `"v1"` or `"1"`; `List(ctx, "v1")` also filters by version. `Delete` removes all revisions of a key. The repository version in the returned agent replaces the version from frontmatter. CRUD changes do not automatically update already registered agents.
 
-Das Frontmatter wird bei `Runner.Run` ebenfalls als Go-Template mit dem direkten Eingabeobjekt gerendert. So kann etwa `model: "{{.LanguageModel}}"` das Sprachmodell anhand des Laufzeitkontexts auswählen:
+`Runner.Run` also renders frontmatter as a Go template using the input object directly. For example, `model: "{{.LanguageModel}}"` can select the language model based on runtime context:
 
 ```yaml
 model: "{{.LanguageModel}}"
 ```
 
-Template-Ausdrücke in YAML-Werten müssen gequotet sein. Bei Repository-Agenten bleibt das Bundle bis zum Laufzeitaufruf erhalten, damit der Kontext beim Rendern noch verfügbar ist.
+Template expressions in YAML values must be quoted. For repository agents, the bundle is preserved until execution so the context remains available when rendering.
 
-## Bilder
+## Images
 
-Ein Agent mit `Output: agents.OutputImage` liefert ein `result.Images` Element mit MIME-Type und Bildbytes. `OutputBoth` liefert Text und Bild. Für Referenzbilder kann ein Wert vom Typ `agents.ImageInput` in den Parametern oder im Kontextobjekt enthalten sein; multimodale Aufgaben können Text und Referenzbilder gemeinsam verarbeiten.
+An agent with `Output: agents.OutputImage` returns one element in `result.Images`, containing the MIME type and image bytes. `OutputImageAfterText` returns text and an image. For reference images, include an `agents.ImageInput` value in the input object; multimodal tasks can process text and reference images together.
 
 ```go
 type PhotoContext struct {
@@ -217,14 +212,14 @@ type PhotoContext struct {
 }
 
 result, err := runner.Run(ctx, photoAgent, PhotoContext{
-	Purpose: "Erstelle eine sachliche Bildbeschreibung",
+	Purpose: "Create an objective image description",
 	Photo:   agents.ImageInput{MIMEType: "image/jpeg", Data: photoBytes},
 })
 ```
 
-Bildagenten können `Image.Model`, `Image.Size`, `Image.Quality` und `Image.OutputFormat` in ihrer Definition festlegen. Als Ausgabeformat sind `png`, `jpeg` und `webp` möglich; Standard ist `png`. Ohne Qualitätsangabe wird `low` verwendet. Ohne Modellüberschreibung nutzt das Modul `agents.DefaultImageModel` (`gpt-image-2.5-flare`).
+Image agents specify the provider and model with `Image.Provider` and `Image.Model`, and provider-specific parameters in `Image.Options`. For the OpenAI image provider, `size`, `quality`, and `output_format` can be set in `Image.Options`. Supported output formats are `png`, `jpeg`, and `webp`; the default is `png`. If no size or quality is specified, `1024x1024` and `low` are used. Without a model override, the OpenAI provider uses `agents.DefaultImageModel` (`gpt-image-2.5-flare`). The top-level `Image.Size`, `Image.Quality`, and `Image.OutputFormat` fields are legacy compatibility settings.
 
-Bildprovider implementieren `ImageProvider` und werden mit `Runner.RegisterImageProvider` registriert. Provider verwalten ihre Zugangsdaten selbst. BFL lässt sich beispielsweise mit `agents.BFLImageProvider{APIKey: os.Getenv("BFL_API_KEY")}` registrieren; in der Definition stehen Provider, Modell und modellbezogene Optionen unter `image`:
+Image providers implement `ImageProvider` and are registered with `Runner.RegisterImageProvider`. Providers manage their own credentials. For example, register BFL with `agents.BFLImageProvider{APIKey: os.Getenv("BFL_API_KEY")}`; the definition specifies the provider, model, and model-specific options under `image`:
 
 ```yaml
 image:
@@ -235,13 +230,13 @@ image:
     height: 1024
 ```
 
-Eine vollständige Definition für eine Produktillustration steht in `examples.ProductIllustrationAgent()`. Sie kann beispielsweise so ausgeführt werden:
+A complete product illustration definition is available in `examples.ProductIllustrationAgent()`. For example, run it as follows:
 
 ```go
 result, err := runner.Run(ctx, examples.ProductIllustrationAgent(), map[string]any{
-	"Product":    "eine wiederverwendbare Wasserflasche aus Edelstahl",
-	"Style":      "minimalistische Studioillustration",
-	"Background": "hellgrau",
+	"Product":    "a reusable stainless steel water bottle",
+	"Style":      "minimalist studio illustration",
+	"Background": "light gray",
 })
 if err != nil {
 	return err
@@ -249,38 +244,39 @@ if err != nil {
 image := result.Images[0]
 ```
 
-## Prompts aus Dateien einbetten
+## Embed prompts from files
 
-`SystemPrompt`, `InputTemplate` und `OutputSchema` können inline, als getrennte Dateien oder gemeinsam aus einem Prompt-Bundle geladen werden. Ein YAML-Frontmatter zwischen `---`-Zeilen kann außerdem `key`, `name`, `version`, `model`, `options`, `model_options`, `tools`, `output` und `image` setzen. Der Body trennt die drei Textfelder mit `'''system-prompt`, `'''input-template` und `'''output-schema`; jeder Abschnitt endet mit einer eigenen Zeile `'''`.
+`SystemPrompt`, `InputTemplate`, and `OutputSchema` can be loaded inline, from separate files, or together from a prompt bundle. YAML frontmatter between `---` lines can also set `key`, `name`, `version`, `model`, `options`, `model_options`, `tools`, `output`, and `image`. The body separates the three text fields with `'''system-prompt`, `'''input-template`, and `'''output-schema`; each section ends with a separate `'''` line.
 
-Das Frontmatter darf Go-Template-Ausdrücke und Kontrollblöcke enthalten; `ExportPromptBundle` erhält das Frontmatter-Template. Der `key` muss statisch bleiben und darf keinen Template-Code enthalten.
+Frontmatter may contain Go template expressions and control blocks; `ExportPromptBundle` preserves the frontmatter template. The `key` must remain static and cannot contain template code.
 
-Eingebettete Fence-Blöcke wie `'''yaml ... '''` innerhalb eines Abschnitts bleiben dessen Inhalt; der folgende alleinstehende `'''`-Marker schließt dann erst den Abschnitt.
+Embedded fenced blocks such as `'''yaml ... '''` inside a section remain part of its content; the next standalone `'''` marker then closes the section.
 
-`agents.ExportPromptBundle(agent)` exportiert die zusammengeführte Definition und alle drei Prompt-Abschnitte als String in genau diesem Bundle-Format. Dabei werden eingebettete Prompts, Einzeldateien und explizite Felder nach denselben Prioritätsregeln wie beim Ausführen aufgelöst.
+`agents.ExportPromptBundle(agent)` exports the merged definition and all three prompt sections as a string in this bundle format. Embedded prompts, individual files, and explicit fields are resolved using the same precedence rules as execution.
 
 ```text
 ---
 key: product-illustration
-name: Produktillustration
+name: Product illustration
 version: v1
 model: gpt-5.6-luna
 reasoning_effort: medium
 output: image
 image:
   model: gpt-image-2.5-flare
-  size: 1024x1024
-  quality: high
-  output_format: jpeg
+  options:
+    size: 1024x1024
+    quality: high
+    output_format: jpeg
 ---
 '''system-prompt
-Erzeuge eine schlichte Produktillustration.
+Create a simple product illustration.
 '''
 '''input-template
-Produkt: {{.Product}}
+Product: {{.Product}}
 '''
 '''output-schema
-Gib ein einzelnes Bild zurück.
+Return a single image.
 '''
 ```
 
@@ -292,10 +288,10 @@ agent := agents.Agent{
 	PromptFiles: &agents.PromptFiles{
 		FS:     productPrompts,
 		Bundle: "prompts/product-illustration/agent.prompt",
-		// Einzeldateien überschreiben nur den gleichnamigen Bundle-Abschnitt.
+		// Individual files override only the corresponding bundle section.
 		OutputSchema: "prompts/product-illustration/output.md",
 	},
 }
 ```
 
-Die Beispieldefinition `ProductIllustrationAgent` bezieht Key, Name, Version, Modell, Ausgabeart und Bildoptionen aus dem Frontmatter. Bei Repository-Materialisierung ersetzt die gespeicherte Repository-Version den Frontmatter-Wert für `version`; andere explizite Werte in Go überschreiben Frontmatter-Werte. Einzeldateien und Inline-Inhalte überschreiben jeweils den gleichnamigen Bundle-Abschnitt. Doppelte, unbekannte oder nicht geschlossene Abschnitte sowie unbekannte Frontmatter-Felder führen zu einem Fehler.
+The example definition `ProductIllustrationAgent` obtains its key, name, version, model, output type, and image options from frontmatter. When materializing from the repository, the stored repository version replaces the frontmatter `version`; other explicit Go values override frontmatter values. Individual files and inline content each override the corresponding bundle section. Duplicate, unknown, or unclosed sections and unknown frontmatter fields cause an error.

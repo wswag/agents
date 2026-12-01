@@ -38,6 +38,7 @@ type ImageProviderRequest struct {
 	Client       *openai.Client
 }
 
+// RegisterImageProvider registers a named image provider.
 func (r *Runner) RegisterImageProvider(name string, provider ImageProvider) error {
 	if r == nil {
 		return errors.New("agent runner ist nicht initialisiert")
@@ -63,6 +64,7 @@ type BFLImageProvider struct {
 // OpenAIImageProvider implements OpenAI's image creation API
 type OpenAIImageProvider struct{ runner *Runner }
 
+// GenerateImage generates an image from the provider request.
 func (p BFLImageProvider) GenerateImage(ctx context.Context, request ImageProviderRequest) (Image, ImageProviderMetadata, error) {
 	if strings.TrimSpace(p.APIKey) == "" {
 		return Image{}, ImageProviderMetadata{}, errors.New("BFL API-Key fehlt")
@@ -79,6 +81,7 @@ func (p BFLImageProvider) GenerateImage(ctx context.Context, request ImageProvid
 	return image, ImageProviderMetadata{}, err
 }
 
+// generateBFLImage submits and retrieves an image generation request from BFL.
 func generateBFLImage(ctx context.Context, client *http.Client, key, base, prompt, model string, options map[string]any) (Image, error) {
 	if model == "" {
 		model = "flux-2-pro"
@@ -112,6 +115,7 @@ func generateBFLImage(ctx context.Context, client *http.Client, key, base, promp
 	if err = json.NewDecoder(resp.Body).Decode(&submitted); err != nil {
 		return Image{}, err
 	}
+	// BFL returns a polling URL; wait for the generated image to become available.
 	for {
 		poll, err := http.NewRequestWithContext(ctx, http.MethodGet, submitted.PollingURL, nil)
 		if err != nil {
@@ -159,6 +163,7 @@ func generateBFLImage(ctx context.Context, client *http.Client, key, base, promp
 	}
 }
 
+// GenerateImage generates an image from the provider request.
 func (p OpenAIImageProvider) GenerateImage(ctx context.Context, req ImageProviderRequest) (Image, ImageProviderMetadata, error) {
 	image, response, err := p.generateOpenAI(ctx, req)
 	if response == nil {
@@ -166,6 +171,8 @@ func (p OpenAIImageProvider) GenerateImage(ctx context.Context, req ImageProvide
 	}
 	return image, ImageProviderMetadata{ResponseID: response.ID, Usage: TokenUsage{InputTokens: response.Usage.InputTokens, CachedTokens: response.Usage.InputTokensDetails.CachedTokens, CacheWriteTokens: response.Usage.InputTokensDetails.CacheWriteTokens, OutputTokens: response.Usage.OutputTokens, TotalTokens: response.Usage.TotalTokens}}, err
 }
+
+// generateOpenAI generates an image through the OpenAI API.
 func (p OpenAIImageProvider) generateOpenAI(ctx context.Context, req ImageProviderRequest) (Image, *responses.Response, error) {
 	agent, instructions, input, images, options := req.Agent, req.Instructions, req.Input, req.Images, req.RunOptions
 	r := p.runner
@@ -235,6 +242,7 @@ func (p OpenAIImageProvider) generateOpenAI(ctx context.Context, req ImageProvid
 	}
 	addRunOptions(request, options)
 	addRequestOptions(request, agent.Options, options.RequestOptions)
+	addReasoningEffort(request, agent.ReasoningEffort, true)
 	body, err := json.Marshal(request)
 	if err != nil {
 		return Image{}, nil, fmt.Errorf("agent image request serialisieren: %w", err)

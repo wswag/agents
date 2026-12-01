@@ -6,7 +6,10 @@ reasoning_effort: medium
 output: image
 image:
   model: gpt-image-2.5-flare
-  size: 1024x1024
+  options:
+    size: 1024x1024
+    quality: high
+    output_format: jpeg
 logging_options:
   run_log: true
   context_log: false

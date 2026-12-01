@@ -49,6 +49,7 @@ type GormAgentDefinitionRecord struct {
 	UpdatedAt          time.Time
 }
 
+// TableName returns the database table name.
 func (GormAgentDefinitionRecord) TableName() string { return "agent_definition_versions" }
 
 type legacyAgentDefinitionRecord struct {
@@ -66,10 +67,12 @@ type GormAgentDefinitionRepository struct {
 // GormAgentRepository is the preferred name for the Agent-object repository.
 type GormAgentRepository = GormAgentDefinitionRepository
 
+// NewGormAgentRepository creates a GORM-backed agent repository.
 func NewGormAgentRepository(db *gorm.DB) *GormAgentRepository {
 	return NewGormAgentDefinitionRepository(db)
 }
 
+// NewGormAgentDefinitionRepository creates a GORM-backed agent definition repository.
 func NewGormAgentDefinitionRepository(db *gorm.DB) *GormAgentDefinitionRepository {
 	return &GormAgentDefinitionRepository{db: db}
 }
@@ -101,6 +104,7 @@ func (r *GormAgentDefinitionRepository) AutoMigrate(ctx context.Context) error {
 	return nil
 }
 
+// Create creates a new agent definition.
 func (r *GormAgentDefinitionRepository) Create(ctx context.Context, agent Agent) (Agent, error) {
 	if err := r.checkDB(); err != nil {
 		return Agent{}, err
@@ -111,6 +115,7 @@ func (r *GormAgentDefinitionRepository) Create(ctx context.Context, agent Agent)
 	}
 	key := strings.TrimSpace(definition.Key)
 	var created GormAgentDefinitionRecord
+	// Reserve the first revision atomically so concurrent creates cannot duplicate it.
 	err = r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		var count int64
 		if err := tx.Model(&GormAgentDefinitionRecord{}).Where("key = ?", key).Count(&count).Error; err != nil {
@@ -164,6 +169,7 @@ func (r *GormAgentDefinitionRepository) Seed(ctx context.Context, agent Agent, n
 			return err
 		}
 
+		// Lock the latest revision before deciding whether a new seed is needed.
 		var latest GormAgentDefinitionRecord
 		err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("key = ?", key).Order("version DESC").First(&latest).Error
 		if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
@@ -196,6 +202,7 @@ func (r *GormAgentDefinitionRepository) Seed(ctx context.Context, agent Agent, n
 	return agentFromRecord(seeded)
 }
 
+// seedIdempotencyKey derives an idempotency key from an exported definition and nonce.
 func seedIdempotencyKey(export string, nonce string) string {
 	exportHash := sha256.Sum256([]byte(export))
 	keyHash := sha256.Sum256([]byte(hex.EncodeToString(exportHash[:]) + "\x00" + nonce))
@@ -302,6 +309,7 @@ func (r *GormAgentDefinitionRepository) List(ctx context.Context, version string
 	return agents, nil
 }
 
+// checkDB checks that the database is configured.
 func (r *GormAgentDefinitionRepository) checkDB() error {
 	if r == nil || r.db == nil {
 		return errors.New("agent definition repository has no gorm database")
@@ -309,6 +317,7 @@ func (r *GormAgentDefinitionRepository) checkDB() error {
 	return nil
 }
 
+// agentDefinitionForStorage converts an agent into its stored definition.
 func agentDefinitionForStorage(agent Agent) (AgentDefinition, error) {
 	content, err := ExportPromptBundle(agent)
 	if err != nil {
@@ -355,6 +364,7 @@ func agentDefinitionForStorage(agent Agent) (AgentDefinition, error) {
 	return AgentDefinition{Key: key, Content: content}, nil
 }
 
+// agentFromRecord reconstructs an agent from a database record.
 func agentFromRecord(record GormAgentDefinitionRecord) (Agent, error) {
 	_, agent, err := parseAgentDefinition(record.Content)
 	if err != nil {
@@ -373,8 +383,10 @@ func agentFromRecord(record GormAgentDefinitionRecord) (Agent, error) {
 	return agent, nil
 }
 
+// formatDefinitionVersion formats a numeric definition version.
 func formatDefinitionVersion(version uint64) string { return fmt.Sprintf("v%d", version) }
 
+// parseDefinitionVersion parses a formatted definition version.
 func parseDefinitionVersion(version string) (uint64, error) {
 	version = strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(version), "v"))
 	parsed, err := strconv.ParseUint(version, 10, 64)

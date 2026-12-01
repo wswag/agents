@@ -11,8 +11,10 @@ import (
 
 type roundTripFunc func(*http.Request) (*http.Response, error)
 
+// RoundTrip executes the configured HTTP transport function.
 func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
 
+// TestRequestOptionsSentToProviders checks that provider requests include the correct options.
 func TestRequestOptionsSentToProviders(t *testing.T) {
 	for _, mode := range []ConversationMode{ConversationModeChatCompletions, ConversationModeResponses} {
 		t.Run(string(mode), func(t *testing.T) {
@@ -28,13 +30,22 @@ func TestRequestOptionsSentToProviders(t *testing.T) {
 				return &http.Response{StatusCode: 200, Header: http.Header{"Content-Type": []string{"application/json"}}, Body: io.NopCloser(strings.NewReader(body)), Request: r}, nil
 			})}
 			runner := NewRunner(RunnerConfig{APIKey: "test", BaseURL: "http://example.com", HTTPClient: client})
-			agent := Agent{Key: "test", Model: "model", SystemPrompt: "system", InputTemplate: "input", Options: map[string]any{"custom_provider_field": map[string]any{"enabled": true}, "model": "bad", "temperature": 0.2}}
+			agent := Agent{Key: "test", Model: "model", ReasoningEffort: "medium", SystemPrompt: "system", InputTemplate: "input", Options: map[string]any{"custom_provider_field": map[string]any{"enabled": true}, "model": "bad", "temperature": 0.2}}
 			_, err := runner.Run(context.Background(), agent, nil, RunOptions{ConversationMode: mode, RequestOptions: map[string]any{"model": "bad2", "temperature": 0.8, "messages": "bad", "input": "bad"}})
 			if err != nil {
 				t.Fatal(err)
 			}
 			if request["model"] != "model" || request["temperature"] != 0.8 || request["custom_provider_field"] == nil {
 				t.Fatalf("unexpected request: %#v", request)
+			}
+			if mode == ConversationModeChatCompletions && request["reasoning_effort"] != "medium" {
+				t.Fatalf("missing chat reasoning effort: %#v", request)
+			}
+			if mode == ConversationModeResponses {
+				reasoning, ok := request["reasoning"].(map[string]any)
+				if !ok || reasoning["effort"] != "medium" {
+					t.Fatalf("missing responses reasoning effort: %#v", request)
+				}
 			}
 			if _, ok := request["metadata"]; ok {
 				t.Fatalf("unexpected metadata: %#v", request)
@@ -52,6 +63,7 @@ func TestRequestOptionsSentToProviders(t *testing.T) {
 	}
 }
 
+// TestFrontmatterOptionsAndConversationEndToEnd checks frontmatter options and conversation modes end to end.
 func TestFrontmatterOptionsAndConversationEndToEnd(t *testing.T) {
 	const bundle = `---
 key: bundle-agent
@@ -153,6 +165,7 @@ Text
 	}
 }
 
+// TestImageRequestOptionsEndToEnd checks image request options end to end.
 func TestImageRequestOptionsEndToEnd(t *testing.T) {
 	var request map[string]any
 	client := &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
@@ -166,7 +179,7 @@ func TestImageRequestOptionsEndToEnd(t *testing.T) {
 	if err := runner.RegisterImageProvider("openai", OpenAIImageProvider{runner: runner}); err != nil {
 		t.Fatal(err)
 	}
-	agent := Agent{Key: "image", Model: "text-model", SystemPrompt: "draw", InputTemplate: "cat", Output: OutputImage, Options: map[string]any{"vendor_option": true}, Image: ImageOptions{Model: "image-model"}}
+	agent := Agent{Key: "image", Model: "text-model", ReasoningEffort: "medium", SystemPrompt: "draw", InputTemplate: "cat", Output: OutputImage, Options: map[string]any{"vendor_option": true}, Image: ImageOptions{Model: "image-model"}}
 	result, err := runner.Run(context.Background(), agent, nil, RunOptions{PreviousResponseID: "previous", RequestOptions: map[string]any{"tools": "forbidden", "store": true, "model": "wrong", "vendor_option": "override"}})
 	if err != nil {
 		t.Fatal(err)
@@ -180,8 +193,34 @@ func TestImageRequestOptionsEndToEnd(t *testing.T) {
 	if _, ok := request["tools"].([]any); !ok {
 		t.Fatalf("tools overwritten: %#v", request)
 	}
+	if reasoning, ok := request["reasoning"].(map[string]any); !ok || reasoning["effort"] != "medium" {
+		t.Fatalf("missing image reasoning effort: %#v", request)
+	}
 }
 
+// TestReasoningEffortOverrides checks that explicit provider options take precedence.
+func TestReasoningEffortOverrides(t *testing.T) {
+	for _, responsesAPI := range []bool{false, true} {
+		key := "reasoning_effort"
+		var value any = "high"
+		if responsesAPI {
+			key = "reasoning"
+			value = map[string]any{"effort": "high", "summary": "auto"}
+		}
+		request := map[string]any{}
+		addRequestOptions(request, map[string]any{key: value}, nil)
+		addReasoningEffort(request, "low", responsesAPI)
+		if responsesAPI {
+			if reasoning := request[key].(map[string]any); reasoning["effort"] != "high" || reasoning["summary"] != "auto" {
+				t.Fatalf("responses options overwritten: %#v", request)
+			}
+		} else if request[key] != "high" {
+			t.Fatalf("chat option overwritten: %#v", request)
+		}
+	}
+}
+
+// TestProviderOverrideEndToEnd checks provider overrides end to end.
 func TestProviderOverrideEndToEnd(t *testing.T) {
 	var host, authorization string
 	client := &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {

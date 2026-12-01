@@ -25,10 +25,12 @@ type DefaultPromptExecutor struct {
 	Agent  Agent
 }
 
+// ExecutePrompt executes a prompt and returns its raw result.
 func (e DefaultPromptExecutor) ExecutePrompt(ctx context.Context, input any, options ...RunOptions) (PromptResult, error) {
 	return e.Runner.Run(ctx, e.Agent, input, options...)
 }
 
+// ParseResponse parses a prompt result into the destination.
 func (e DefaultPromptExecutor) ParseResponse(result PromptResult, destination any) error {
 	if err := json.Unmarshal([]byte(result.Text), destination); err != nil {
 		return fmt.Errorf("agent response parsen: %w", err)
