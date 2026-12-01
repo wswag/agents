@@ -101,15 +101,20 @@ const (
 	ConversationModeResponses       ConversationMode = "responses"
 )
 
-// TokenUsage summarizes token counts returned by Responses API calls.
+// TokenUsage summarizes provider-reported token counts. Detail counts are
+// breakdowns of input or output tokens, not additional tokens to add to totals.
 type TokenUsage struct {
 	InputTokens      int64
 	CachedTokens     int64
 	CacheWriteTokens int64
 	OutputTokens     int64
 	// ReasoningTokens is included in OutputTokens when reported by the provider.
-	ReasoningTokens int64
-	TotalTokens     int64
+	ReasoningTokens          int64
+	InputAudioTokens         int64
+	OutputAudioTokens        int64
+	AcceptedPredictionTokens int64
+	RejectedPredictionTokens int64
+	TotalTokens              int64
 }
 
 const imagePromptOutputSchema = `Turn the input into a clear, specific, visually actionable prompt for the configured image generator. Return only that image prompt as text. Do not generate the image yourself or add explanations outside the prompt.`
@@ -652,6 +657,10 @@ func (r *Result) addMetadata(metadata ResponseMetadata) {
 	r.Usage.CacheWriteTokens += usage.CacheWriteTokens
 	r.Usage.OutputTokens += usage.OutputTokens
 	r.Usage.ReasoningTokens += usage.ReasoningTokens
+	r.Usage.InputAudioTokens += usage.InputAudioTokens
+	r.Usage.OutputAudioTokens += usage.OutputAudioTokens
+	r.Usage.AcceptedPredictionTokens += usage.AcceptedPredictionTokens
+	r.Usage.RejectedPredictionTokens += usage.RejectedPredictionTokens
 	r.Usage.TotalTokens += usage.TotalTokens
 }
 
@@ -739,7 +748,18 @@ func (r *Runner) runText(ctx context.Context, client *openai.Client, agent Agent
 			}
 		}
 	}
-	usage := TokenUsage{InputTokens: response.Usage.PromptTokens, OutputTokens: response.Usage.CompletionTokens, ReasoningTokens: response.Usage.CompletionTokensDetails.ReasoningTokens, TotalTokens: response.Usage.TotalTokens}
+	usage := TokenUsage{
+		InputTokens:              response.Usage.PromptTokens,
+		CachedTokens:             response.Usage.PromptTokensDetails.CachedTokens,
+		CacheWriteTokens:         response.Usage.PromptTokensDetails.CacheWriteTokens,
+		InputAudioTokens:         response.Usage.PromptTokensDetails.AudioTokens,
+		OutputTokens:             response.Usage.CompletionTokens,
+		ReasoningTokens:          response.Usage.CompletionTokensDetails.ReasoningTokens,
+		OutputAudioTokens:        response.Usage.CompletionTokensDetails.AudioTokens,
+		AcceptedPredictionTokens: response.Usage.CompletionTokensDetails.AcceptedPredictionTokens,
+		RejectedPredictionTokens: response.Usage.CompletionTokensDetails.RejectedPredictionTokens,
+		TotalTokens:              response.Usage.TotalTokens,
+	}
 	return text, ResponseMetadata{ID: response.ID, Usage: usage, ReasoningText: reasoning}, nil
 }
 
@@ -893,6 +913,10 @@ func saveRunLog(ctx context.Context, logger RunLogger, record *RunLogRecord, res
 	record.CacheWriteTokens = result.Usage.CacheWriteTokens
 	record.OutputTokens = result.Usage.OutputTokens
 	record.ReasoningTokens = result.Usage.ReasoningTokens
+	record.InputAudioTokens = result.Usage.InputAudioTokens
+	record.OutputAudioTokens = result.Usage.OutputAudioTokens
+	record.AcceptedPredictionTokens = result.Usage.AcceptedPredictionTokens
+	record.RejectedPredictionTokens = result.Usage.RejectedPredictionTokens
 	record.TotalTokens = result.Usage.TotalTokens
 	if options.ResponseLog {
 		responseJSON, err := json.Marshal(struct {

@@ -11,25 +11,29 @@ import (
 // RunLogRecord is one persisted agent execution. Optional payload fields are
 // populated only when the corresponding LoggingOptions flag is enabled.
 type RunLogRecord struct {
-	ID                 uint `gorm:"primaryKey"`
-	StartedAt          time.Time
-	EndedAt            time.Time
-	ExpiresAt          time.Time `gorm:"index"`
-	AgentKey           string    `gorm:"size:128;index"`
-	AgentVersion       string    `gorm:"size:64;index"`
-	Model              string    `gorm:"size:128"`
-	PreviousResponseID string    `gorm:"size:128"`
-	ResponseIDsJSON    string    `gorm:"type:text"`
-	MetadataJSON       string    `gorm:"type:text"`
-	ContextJSON        string    `gorm:"type:text"`
-	ResponseJSON       string    `gorm:"type:text"`
-	ErrorMessage       string    `gorm:"type:text"`
-	InputTokens        int64
-	CachedTokens       int64
-	CacheWriteTokens   int64
-	OutputTokens       int64
-	ReasoningTokens    int64
-	TotalTokens        int64
+	ID                       uint `gorm:"primaryKey"`
+	StartedAt                time.Time
+	EndedAt                  time.Time
+	ExpiresAt                time.Time `gorm:"index"`
+	AgentKey                 string    `gorm:"size:128;index"`
+	AgentVersion             string    `gorm:"size:64;index"`
+	Model                    string    `gorm:"size:128"`
+	PreviousResponseID       string    `gorm:"size:128"`
+	ResponseIDsJSON          string    `gorm:"type:text"`
+	MetadataJSON             string    `gorm:"type:text"`
+	ContextJSON              string    `gorm:"type:text"`
+	ResponseJSON             string    `gorm:"type:text"`
+	ErrorMessage             string    `gorm:"type:text"`
+	InputTokens              int64
+	CachedTokens             int64
+	CacheWriteTokens         int64
+	OutputTokens             int64
+	ReasoningTokens          int64
+	InputAudioTokens         int64
+	OutputAudioTokens        int64
+	AcceptedPredictionTokens int64
+	RejectedPredictionTokens int64
+	TotalTokens              int64
 }
 
 // TableName returns the database table name.

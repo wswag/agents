@@ -25,9 +25,9 @@ func TestEmptyTextResponsePreservesUsage(t *testing.T) {
 	for _, mode := range []ConversationMode{ConversationModeChatCompletions, ConversationModeResponses} {
 		t.Run(string(mode), func(t *testing.T) {
 			client := &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
-				body := `{"id":"response-id","choices":[{"message":{"content":""}}],"usage":{"prompt_tokens":12,"completion_tokens":3,"completion_tokens_details":{"reasoning_tokens":2},"total_tokens":15}}`
+				body := `{"id":"response-id","choices":[{"message":{"content":""}}],"usage":{"prompt_tokens":12,"prompt_tokens_details":{"cached_tokens":5,"cache_write_tokens":4,"audio_tokens":3},"completion_tokens":9,"completion_tokens_details":{"reasoning_tokens":2,"audio_tokens":3,"accepted_prediction_tokens":1,"rejected_prediction_tokens":2},"total_tokens":21}}`
 				if mode == ConversationModeResponses {
-					body = `{"id":"response-id","output":[],"usage":{"input_tokens":12,"output_tokens":3,"output_tokens_details":{"reasoning_tokens":2},"total_tokens":15}}`
+					body = `{"id":"response-id","output":[],"usage":{"input_tokens":12,"input_tokens_details":{"cached_tokens":5,"cache_write_tokens":4},"output_tokens":9,"output_tokens_details":{"reasoning_tokens":2},"total_tokens":21}}`
 				}
 				return &http.Response{StatusCode: 200, Header: http.Header{"Content-Type": []string{"application/json"}}, Body: io.NopCloser(strings.NewReader(body)), Request: r}, nil
 			})}
@@ -37,12 +37,18 @@ func TestEmptyTextResponsePreservesUsage(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			want := TokenUsage{InputTokens: 12, OutputTokens: 3, ReasoningTokens: 2, TotalTokens: 15}
+			want := TokenUsage{InputTokens: 12, CachedTokens: 5, CacheWriteTokens: 4, OutputTokens: 9, ReasoningTokens: 2, TotalTokens: 21}
+			if mode == ConversationModeChatCompletions {
+				want.InputAudioTokens = 3
+				want.OutputAudioTokens = 3
+				want.AcceptedPredictionTokens = 1
+				want.RejectedPredictionTokens = 2
+			}
 			if result.Text != "" || result.ResponseID != "response-id" || result.Usage != want || len(result.Responses) != 1 || result.Responses[0].Usage != want {
 				t.Fatalf("unexpected result: %+v", result)
 			}
-			if logger.record.ReasoningTokens != 2 {
-				t.Fatalf("reasoning tokens in run log: %d", logger.record.ReasoningTokens)
+			if logger.record.CachedTokens != want.CachedTokens || logger.record.CacheWriteTokens != want.CacheWriteTokens || logger.record.ReasoningTokens != want.ReasoningTokens || logger.record.InputAudioTokens != want.InputAudioTokens || logger.record.OutputAudioTokens != want.OutputAudioTokens || logger.record.AcceptedPredictionTokens != want.AcceptedPredictionTokens || logger.record.RejectedPredictionTokens != want.RejectedPredictionTokens {
+				t.Fatalf("unexpected usage in run log: %+v", logger.record)
 			}
 		})
 	}
