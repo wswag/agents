@@ -264,6 +264,8 @@ The mock tests the application's interaction with the executor; test a custom pa
 
 `Agent.ReasoningEffort` sets the default reasoning effort for Chat Completions (`reasoning_effort`) and Responses requests (`reasoning.effort`), including OpenAI image requests. An explicit provider or request option for the corresponding field takes precedence. Support and accepted values depend on the provider and model.
 
+When a provider returns reasoning text or a reasoning summary, `Result.ReasoningText` and `Result.ReasoningSummary` expose them separately from `Result.Text`; the same fields are available per response in `Result.Responses`. Responses API reasoning items and the Chat Completions provider fields `reasoning_content` and `reasoning` are supported. Availability depends on the provider, model, and request options; reasoning summaries may need to be requested explicitly.
+
 ## Embed prompts from files
 
 `SystemPrompt`, `InputTemplate`, and `OutputSchema` can be loaded inline, from separate files, or together from a prompt bundle. YAML frontmatter between `---` lines can also set `key`, `name`, `version`, `model`, `options`, `model_options`, `tools`, `output`, and `image`. The body separates the three text fields with `'''system-prompt`, `'''input-template`, and `'''output-schema`; each section ends with a separate `'''` line.

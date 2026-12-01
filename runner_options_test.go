@@ -14,6 +14,56 @@ type roundTripFunc func(*http.Request) (*http.Response, error)
 // RoundTrip executes the configured HTTP transport function.
 func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
 
+func TestEmptyTextResponsePreservesUsage(t *testing.T) {
+	for _, mode := range []ConversationMode{ConversationModeChatCompletions, ConversationModeResponses} {
+		t.Run(string(mode), func(t *testing.T) {
+			client := &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+				body := `{"id":"response-id","choices":[{"message":{"content":""}}],"usage":{"prompt_tokens":12,"completion_tokens":3,"total_tokens":15}}`
+				if mode == ConversationModeResponses {
+					body = `{"id":"response-id","output":[],"usage":{"input_tokens":12,"output_tokens":3,"total_tokens":15}}`
+				}
+				return &http.Response{StatusCode: 200, Header: http.Header{"Content-Type": []string{"application/json"}}, Body: io.NopCloser(strings.NewReader(body)), Request: r}, nil
+			})}
+			runner := NewRunner(RunnerConfig{APIKey: "test", BaseURL: "http://mock/v1", HTTPClient: client})
+			result, err := runner.Run(context.Background(), Agent{Key: "test", Model: "model", InputTemplate: "input"}, nil, RunOptions{ConversationMode: mode})
+			if err != nil {
+				t.Fatal(err)
+			}
+			want := TokenUsage{InputTokens: 12, OutputTokens: 3, TotalTokens: 15}
+			if result.Text != "" || result.ResponseID != "response-id" || result.Usage != want || len(result.Responses) != 1 || result.Responses[0].Usage != want {
+				t.Fatalf("unexpected result: %+v", result)
+			}
+		})
+	}
+}
+
+func TestReasoningResponse(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		mode    ConversationMode
+		body    string
+		summary string
+	}{
+		{"chat reasoning_content", ConversationModeChatCompletions, `{"id":"id","choices":[{"message":{"content":"","reasoning_content":"thinking"}}]}`, ""},
+		{"chat reasoning", ConversationModeChatCompletions, `{"id":"id","choices":[{"message":{"content":"","reasoning":"thinking"}}]}`, ""},
+		{"responses", ConversationModeResponses, `{"id":"id","output":[{"id":"r","type":"reasoning","content":[{"type":"reasoning_text","text":"thinking"}],"summary":[{"type":"summary_text","text":"summary"}]}]}`, "summary"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			client := &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+				return &http.Response{StatusCode: 200, Header: http.Header{"Content-Type": []string{"application/json"}}, Body: io.NopCloser(strings.NewReader(tc.body)), Request: r}, nil
+			})}
+			runner := NewRunner(RunnerConfig{APIKey: "test", BaseURL: "http://mock/v1", HTTPClient: client})
+			result, err := runner.Run(context.Background(), Agent{Key: "test", Model: "model", InputTemplate: "input"}, nil, RunOptions{ConversationMode: tc.mode})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if result.Text != "" || result.ReasoningText != "thinking" || result.ReasoningSummary != tc.summary || len(result.Responses) != 1 || result.Responses[0].ReasoningText != result.ReasoningText || result.Responses[0].ReasoningSummary != result.ReasoningSummary {
+				t.Fatalf("unexpected result: %+v", result)
+			}
+		})
+	}
+}
+
 // TestImageInputSentToTextProvider checks that image data reaches both text APIs.
 func TestImageInputSentToTextProvider(t *testing.T) {
 	for _, mode := range []ConversationMode{ConversationModeChatCompletions, ConversationModeResponses} {
