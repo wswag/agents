@@ -23,6 +23,7 @@ type Registry struct {
 	repository AgentRepository
 }
 
+// NewRegistry creates an empty agent registry.
 func NewRegistry() *Registry {
 	return &Registry{agents: make(map[string]Agent)}
 }
@@ -52,6 +53,7 @@ func (r *Registry) Register(agent Agent) error {
 	if r == nil {
 		return errors.New("agent registry ist nil")
 	}
+	// Resolve frontmatter before reserving the static key.
 	if agent.Key == "" || agent.PromptFiles == nil || agent.PromptFiles.BundleContent == "" {
 		_, _, _, frontmatter, err := resolveAgentPrompts(agent)
 		if err != nil {
@@ -97,12 +99,14 @@ func (r *Registry) Get(ctx context.Context, key string, versions ...string) (Age
 	static, hasStatic := r.agents[key]
 	static = cloneAgent(static)
 	r.mu.RUnlock()
+	// A static key takes precedence even when its version does not match.
 	if hasStatic {
 		if version == "" || sameDefinitionVersion(static.Version, version) {
 			return static, nil
 		}
 		return Agent{}, fmt.Errorf("static agent %q version %q: %w", key, version, ErrAgentNotFound)
 	}
+	// Add repository definitions only for keys not reserved by static agents.
 	if repository != nil {
 		agent, err := repository.Get(ctx, key, version)
 		if err == nil {
@@ -205,6 +209,7 @@ func (r *Registry) List(ctx context.Context, versions ...string) ([]Agent, error
 	return agents, nil
 }
 
+// sameDefinitionVersion reports whether two definition versions are equivalent.
 func sameDefinitionVersion(left, right string) bool {
 	if strings.TrimSpace(left) == strings.TrimSpace(right) {
 		return true
@@ -214,6 +219,7 @@ func sameDefinitionVersion(left, right string) bool {
 	return leftErr == nil && rightErr == nil && leftNumber == rightNumber
 }
 
+// cloneAgent copies an agent and its mutable configuration.
 func cloneAgent(agent Agent) Agent {
 	agent.ModelOptions = append([]ModelOption(nil), agent.ModelOptions...)
 	agent.Tools = append([]Tool(nil), agent.Tools...)

@@ -33,6 +33,7 @@ type exportedAgentDefinition struct {
 
 type exportedAgentOverrides exportedAgentDefinition
 
+// validateStaticAgentKey validates a static agent key.
 func validateStaticAgentKey(key string) error {
 	if strings.Contains(key, "{{") || strings.Contains(key, "}}") {
 		return fmt.Errorf("agent key darf keinen Template-Code enthalten")
@@ -40,6 +41,7 @@ func validateStaticAgentKey(key string) error {
 	return nil
 }
 
+// validateFrontmatterKeyTemplate validates the agent key in prompt frontmatter.
 func validateFrontmatterKeyTemplate(frontmatter string) error {
 	for _, line := range strings.Split(frontmatter, "\n") {
 		trimmed := strings.TrimSpace(line)
@@ -50,6 +52,7 @@ func validateFrontmatterKeyTemplate(frontmatter string) error {
 	return nil
 }
 
+// toAgent converts exported overrides to an agent.
 func (values exportedAgentOverrides) toAgent() (Agent, error) {
 	agent := Agent{
 		PromptGuard: values.PromptGuard,
@@ -77,6 +80,7 @@ func (values exportedAgentOverrides) toAgent() (Agent, error) {
 	return agent, nil
 }
 
+// applyAgentOverrides applies exported overrides to an agent definition.
 func applyAgentOverrides(agent Agent, overrides Agent) Agent {
 	if overrides.Provider != "" {
 		agent.Provider = overrides.Provider
@@ -142,6 +146,7 @@ func ExportPromptBundle(agent Agent) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	// Preserve dynamic frontmatter so its templates can still be evaluated at run time.
 	if hasBundle {
 		frontmatterText, _, hasFrontmatter, err := splitPromptBundle(bundleSource)
 		if err != nil {
@@ -189,6 +194,7 @@ func ExportPromptBundle(agent Agent) (string, error) {
 	return bundle.String(), nil
 }
 
+// exportTemplatedFrontmatterBundle exports a bundle while preserving templated frontmatter.
 func exportTemplatedFrontmatterBundle(agent Agent, rawFrontmatter string) (string, error) {
 	systemPrompt, inputTemplate, outputSchema, frontmatter, err := resolveAgentPrompts(agent)
 	if err != nil {
@@ -223,6 +229,7 @@ func exportTemplatedFrontmatterBundle(agent Agent, rawFrontmatter string) (strin
 	return bundle.String(), nil
 }
 
+// agentToExportedDefinition converts an agent into an exportable definition.
 func agentToExportedDefinition(agent Agent) exportedAgentDefinition {
 	definition := exportedAgentDefinition{
 		PromptGuard: agent.PromptGuard,
@@ -246,10 +253,12 @@ func agentToExportedDefinition(agent Agent) exportedAgentDefinition {
 	return definition
 }
 
+// imageOptionsEmpty reports whether image options are empty.
 func imageOptionsEmpty(options ImageOptions) bool {
 	return options.Provider == "" && options.Model == "" && len(options.Options) == 0 && options.Size == "" && options.Quality == "" && options.OutputFormat == ""
 }
 
+// readAgentBundleSource loads the source of an agent prompt bundle.
 func readAgentBundleSource(agent Agent) (string, bool, error) {
 	files := agent.PromptFiles
 	if files == nil || (files.Bundle == "" && files.BundleContent == "") {
@@ -268,6 +277,7 @@ func readAgentBundleSource(agent Agent) (string, bool, error) {
 	return content, true, nil
 }
 
+// splitPromptBundle separates frontmatter from the prompt bundle body.
 func splitPromptBundle(source string) (frontmatter string, body string, hasFrontmatter bool, err error) {
 	source = strings.ReplaceAll(source, "\r\n", "\n")
 	if !strings.HasPrefix(source, "---\n") {
@@ -280,6 +290,7 @@ func splitPromptBundle(source string) (frontmatter string, body string, hasFront
 	return source[4 : 4+end], source[4+end+len("\n---\n"):], true, nil
 }
 
+// staticFrontmatterValue extracts a static value from frontmatter.
 func staticFrontmatterValue(frontmatter string, key string) string {
 	for _, line := range strings.Split(frontmatter, "\n") {
 		trimmed := strings.TrimSpace(line)
@@ -295,6 +306,7 @@ func staticFrontmatterValue(frontmatter string, key string) string {
 	return ""
 }
 
+// writePromptSection writes a named section to a prompt bundle.
 func writePromptSection(bundle *strings.Builder, name string, content string) {
 	bundle.WriteString("'''" + name + "\n")
 	bundle.WriteString(strings.TrimSpace(content))

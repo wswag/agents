@@ -9,6 +9,7 @@ func ExtractJSONObject(raw string) string {
 	if start < 0 {
 		return raw
 	}
+	// Ignore braces inside strings when finding the end of the outer object.
 	depth, inString, escaped := 0, false, false
 	for idx := start; idx < len(raw); idx++ {
 		ch := raw[idx]
@@ -47,6 +48,7 @@ func ExtractJSONArray(raw string) string {
 	if start < 0 {
 		return raw
 	}
+	// Ignore brackets inside strings when finding the end of the outer array.
 	depth, inString, escaped := 0, false, false
 	for idx := start; idx < len(raw); idx++ {
 		ch := raw[idx]

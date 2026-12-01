@@ -31,6 +31,7 @@ type RunLogRecord struct {
 	TotalTokens        int64
 }
 
+// TableName returns the database table name.
 func (RunLogRecord) TableName() string { return "agent_run_logs" }
 
 // RunLogger persists completed (or failed) agent run records.
@@ -43,10 +44,12 @@ type GormRunLogger struct {
 	db *gorm.DB
 }
 
+// NewGormRunLogger creates a GORM-backed run logger.
 func NewGormRunLogger(db *gorm.DB) *GormRunLogger {
 	return &GormRunLogger{db: db}
 }
 
+// AutoMigrate creates or updates the required database schema.
 func (l *GormRunLogger) AutoMigrate(ctx context.Context) error {
 	if err := l.checkDB(); err != nil {
 		return err
@@ -54,6 +57,7 @@ func (l *GormRunLogger) AutoMigrate(ctx context.Context) error {
 	return l.db.WithContext(ctx).AutoMigrate(&RunLogRecord{})
 }
 
+// SaveRun persists an agent run record.
 func (l *GormRunLogger) SaveRun(ctx context.Context, record RunLogRecord) error {
 	if err := l.checkDB(); err != nil {
 		return err
@@ -76,6 +80,7 @@ func (l *GormRunLogger) DeleteExpired(ctx context.Context, before time.Time) (in
 	return result.RowsAffected, nil
 }
 
+// checkDB checks that the database is configured.
 func (l *GormRunLogger) checkDB() error {
 	if l == nil || l.db == nil {
 		return errors.New("run logger has no gorm database")
